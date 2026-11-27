@@ -167,7 +167,9 @@ function placeIssue(t, tl) { // null = ok, otherwise reason
   switch (tl.kind) {
     case 'road': case 'rail': case 'hwy':
       if (t.type === 'water') return null;
-      if (t.type === tl.kind) return '이미 있어요';
+      if (t.type === tl.kind || (t.xing && (tl.kind === 'rail' || tl.kind === 'road'))) return '이미 있어요';
+      // 건널목: 도로 위에 철도, 철도 위에 도로를 놓으면 차단기가 있는 건널목이 돼요(다리 위·고속도로 제외)
+      if (!t.bridge && ((tl.kind === 'rail' && t.type === 'road') || (tl.kind === 'road' && t.type === 'rail'))) return null;
       if (!free) return '빈 땅이 아니에요';
       return null;
     case 'zone': if (!(free || (isZone(t.type) && t.type !== tl.zone && t.lvl === 0))) return '빈 땅이 아니에요'; if (!flatOK(t)) return '평평하지 않아요'; return null;
@@ -351,7 +353,8 @@ function applySel(sel) {
     const c = costOf(t, tool);
     if (S.money < c) { lack = true; lackAt = si; break; }
     S.money -= c; spent += c; done++;
-    if (tool.kind === 'road' || tool.kind === 'rail' || tool.kind === 'hwy') { t.bridge = t.type === 'water'; t.type = tool.kind; t.deco = 0; if (!t.bridge) for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { /* keep terrain */ } }
+    if ((tool.kind === 'rail' && t.type === 'road') || (tool.kind === 'road' && t.type === 'rail')) { t.type = 'road'; t.xing = true; t.deco = 0; toast('🚧 건널목을 만들었어요. 기차가 오면 차단기가 내려가요.', ''); }
+    else if (tool.kind === 'road' || tool.kind === 'rail' || tool.kind === 'hwy') { t.xing = false; t.bridge = t.type === 'water'; t.type = tool.kind; t.deco = 0; if (!t.bridge) for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { /* keep terrain */ } }
     else if (tool.kind === 'zone') { t.type = tool.zone; t.lvl = 0; t.age = 0; }
     else if (tool.kind === 'fac') {
       const n = fsize(tool.fac);
@@ -880,7 +883,7 @@ function frame() {
     for (const g of markers.values()) { g.userData.sprite.position.y = g.userData.base + Math.sin(tNow * 3) * 0.25; const s = 1 + ((tNow * 0.8) % 1) * 1.2; g.userData.ring.scale.set(s, s, 1); g.userData.ring.material.opacity = 0.9 * (1 - ((tNow * 0.8) % 1)); }
     if (targetRing.visible) targetRing.material.opacity = 0.6 + 0.4 * Math.sin(tNow * 4);
   }
-  animLandmarks(dt, performance.now() / 1000); updateRouteGlow(performance.now() / 1000); updateNoRoadSigns(performance.now() / 1000);
+  animLandmarks(dt, performance.now() / 1000); updateRouteGlow(performance.now() / 1000); updateNoRoadSigns(performance.now() / 1000); updateXings(performance.now() / 1000, dt);
   for (const t of tiles) if (t.extra && !t.extra.userData.kind) { if (t.extra.userData.spin) t.extra.userData.spin.forEach((g, i) => g.rotation.z += dt * (1.3 + i * 0.25)); else t.extra.rotation.z += dt * 1.6; }
   for (let q = anims.length - 1; q >= 0; q--) { const a = anims[q]; a.a += dt; const x = Math.min(1, a.a / a.d); const e = 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
     const ee = x >= 1 ? 1 : Math.max(0.01, e);
@@ -907,4 +910,4 @@ loadAssets(p => { $('#loadMsg').textContent = `🧱 Blender 3D 모델 불러오�
   $('#loadMsg').textContent = ''; $('#bNew').disabled = false; previewMap();
   if (/[?&]continue/.test(location.search)) { const s0 = loadSaved(); if (s0) setTimeout(() => startGame(s0), 50); }
 }).catch(err => { $('#loadMsg').textContent = '⚠️ 3D 모델을 불러오지 못했어요. 새로고침해 주세요.'; console.error(err); });
-window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ };
+window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ, trains, tiles };

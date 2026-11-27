@@ -55,7 +55,7 @@ function iconSprite(key) {
 }
 function tileAt(i, j) { return (i < 0 || j < 0 || i >= N || j >= N) ? null : tiles[idxOf(i, j)]; }
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-function nb(t, type) { const ty = Array.isArray(type) ? type : [type]; return DIRS.map(([dx, dz]) => { const n = tileAt(t.i + dx, t.j + dz); return !!(n && ty.includes(n.type)) || (ty.includes('hwy') && t.j === HWY_ROW && t.i === 0 && dx === -1); }); }
+function nb(t, type) { const ty = Array.isArray(type) ? type : [type]; return DIRS.map(([dx, dz]) => { const n = tileAt(t.i + dx, t.j + dz); return !!(n && (ty.includes(n.type) || (n.xing && ty.includes('rail')))) || (ty.includes('hwy') && t.j === HWY_ROW && t.i === 0 && dx === -1); }); }
 // ---- 건물 양식: 주변 환경에 어울리는 양식이 더 잘 들어선다
 function styleScore(t, tag) {
   const k = t.k; if (!C) return 0;
@@ -323,6 +323,12 @@ function hwyKit(t) {
   if (cnt >= 3) for (const d of dirs) { const [dx, dz] = DIRS[d]; k.box(dz ? 1.4 : 0.15, 0.01, dz ? 0.15 : 1.4, MAT.white, dx * 0.8, y0, dz * 0.8); }
   return k;
 }
+function xingKit(t) {   // 건널목: 도로 위 레일 + 노란·검정 경계
+  const k = new Kit(), m = nb(t, 'rail'); const horiz = m[1] || m[3] || !(m[0] || m[2]);
+  for (const o of [-0.22, 0.22]) k.box(horiz ? 2 : 0.05, 0.03, horiz ? 0.05 : 2, MAT.rail, horiz ? 0 : o, 0.075, horiz ? o : 0);
+  for (const o of [-0.5, 0.5]) for (let q = 0; q < 8; q++) k.box(horiz ? 0.22 : 0.1, 0.012, horiz ? 0.1 : 0.22, q % 2 ? MAT.white : MAT.rail, horiz ? -0.88 + q * 0.25 : o, 0.07, horiz ? o : -0.88 + q * 0.25);
+  t.xingHoriz = horiz; return k;
+}
 function railKit(t) {
   const k = new Kit(), mask = nb(t, 'rail'), bridge = t.bridge; const y0 = bridge ? 0.2 : 0.04;
   if (bridge) { k.box(2, 0.12, 1.0, MAT.concrete, 0, 0.1, 0); k.cyl(0.16, 0.22, 0.8, MAT.concrete, 0, -0.75, 0, 10); }
@@ -352,7 +358,7 @@ function rebuildFlat() {
   const roadY = (x, z) => { const h = landH(x, z); if (h <= 0) return 0; const sl = Math.abs(landH(x + 0.25, z) - landH(x - 0.25, z)) + Math.abs(landH(x, z + 0.25) - landH(x, z - 0.25)); return h + Math.min(0.08, sl * 0.12); };
   for (const t of tiles) {
     const ox = tileX(t.i), oz = tileZ(t.j);
-    if (t.type === 'road') all.take(roadKit(t), ox, oz, t.bridge ? null : roadY);
+    if (t.type === 'road') { all.take(roadKit(t), ox, oz, t.bridge ? null : roadY); if (t.xing) all.take(xingKit(t), ox, oz, roadY); }
     else if (t.type === 'hwy') all.take(hwyKit(t), ox, oz, t.bridge ? null : roadY);
     else if (t.type === 'rail') all.take(railKit(t), ox, oz, t.bridge ? null : roadY);
     else if (isZone(t.type) && t.lvl === 0) all.take(zoneKit(t), ox, oz, () => tileH(t.i, t.j));
@@ -424,7 +430,7 @@ function computeAll() {
       if (!tileFlat(t.i, t.j) && (isDrive(t.type) || t.type === 'rail')) slopeDev += 0.5; }
     if (isZone(t.type)) { zoned[t.type]++; if (t.lvl > 0) { if (t.type === 'res') res++; else if (t.type === 'com') { com++; if (t.lvl === 5) lv5com++; } else ind++; } }
     if (t.type === 'road') { roads++; if (t.deco) { decoN++; if (t.deco & 1) { spread(lv, t.i, t.j, DECO.tree.lv, DECO.tree.r); spread(pol, t.i, t.j, -DECO.tree.pol, DECO.tree.r); spread(noise, t.i, t.j, -1.5, 1); } if (t.deco & 2) spread(cov.cctv, t.i, t.j, 0.7 * budgetMul('cctv'), DECO.lamp.r, 'max'); if (t.deco & 4) spread(cov.cctv, t.i, t.j, budgetMul('cctv'), DECO.cctv.r, 'max'); } }
-    if (t.type === 'rail') { rails++; spread(noise, t.i, t.j, 3, 2); }
+    if (t.type === 'rail' || t.xing) { rails++; spread(noise, t.i, t.j, 3, 2); }
     if (t.type === 'ind' && t.lvl > 0) {
       const truck = has('truckban') && !nearHwy[t.k] ? 0.6 : 1;
       spread(pol, t.i, t.j, IND_POL[t.lvl] * polF * truck, 5); spread(noise, t.i, t.j, (t.lvl < 5 ? t.lvl * 3 : 2) * truck, 3);
@@ -754,6 +760,13 @@ function buildCarGrid() {
 }
 const SAFE_GAP = 0.24;   // 멈춰 설 때 앞차와 띄우는 안전거리(차 길이의 약 1/3)
 let gapBlocker = null;
+// ---- 건널목: 기차가 가까이 오면 '닫힘'
+let _xbT = -1, XBUSY = new Set();
+function xingBusy(k) {
+  const now = performance.now(); if (now - _xbT > 120) { _xbT = now; XBUSY = new Set();
+    for (const tr of trains) for (const t of [tiles[tr.from], tiles[tr.to]]) for (const [dx, dz] of [[0, 0], ...DIRS, [2, 0], [-2, 0], [0, 2], [0, -2]]) { const n = tileAt(t.i + dx, t.j + dz); if (n && n.xing) XBUSY.add(n.k); } }
+  return XBUSY.has(k);
+}
 // ---- 교차로 차례 지키기
 const jLock = new Map(); let _jC = null, _jMap = new Map();
 function isJunc(k) {
@@ -798,7 +811,8 @@ function pickVehicle(k) {
     for (const e of L) { const want = e[1] / tot * cars.length, have = cnt[e[0]] || 0; e[1] *= Math.max(0.25, Math.min(2.5, (want + 1) / (have + 1))); } }
   let s = L.reduce((a, b) => a + b[1], 0) * Math.random(); for (const [n, w] of L) { s -= w; if (s <= 0) return n; } return 'v_sedan';
 }
-function roadNeighbors(k, type = DRIVE) { const ty = Array.isArray(type) ? type : [type]; const t = tiles[k]; const out = []; for (const [dx, dz] of DIRS) { const n = tileAt(t.i + dx, t.j + dz); if (n && ty.includes(n.type)) out.push(n.k); } return out; }
+function roadNeighbors(k, type = DRIVE) { const ty = Array.isArray(type) ? type : [type]; const t = tiles[k]; const out = []; for (const [dx, dz] of DIRS) { const n = tileAt(t.i + dx, t.j + dz); if (n && (ty.includes(n.type) || (n.xing && ty.includes('rail')))) out.push(n.k); } return out; }
+const isRailT = t => !!t && (t.type === 'rail' || (t.xing && t.type === 'road'));
 // 버스는 노선 버스로만 다녀요(고속도로 고속버스 제외)
 function spawnCar() {
   const hw = Math.random() < 0.35 ? tiles.filter(t => t.type === 'hwy') : []; const roadsL = hw.length ? hw : tiles.filter(t => isDrive(t.type)); if (!roadsL.length) return;
@@ -833,6 +847,7 @@ function updateCars(dt) {
       if (!o) jLock.set(c.to, c);
       else if (o !== c && c.t >= 0.36) { hold = true; c.jw = (c.jw || 0) + dt; if (c.jw > 7) { c.jw = 0; c.ghost = 0.9; } }
     }
+    if (!hold && tiles[c.to].xing && xingBusy(c.to) && c.t > 0.15 && c.t < 0.38) hold = true;   // 차단기 내려가면 건널목 앞에서 대기
     if (!hold) c.jw = 0;
     const tc = C.tmap[c.to] || 0;
     const A = tiles[c.from], Bt = tiles[c.to]; let fx = Bt.i - A.i, fz = Bt.j - A.j; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
@@ -866,16 +881,47 @@ function spawnTrain() {
   for (let q = 0; q < 3; q++) tr.cars.push(addModel(q === 0 ? 'v_train' : 'v_car', placeMatrix(tileX(r0.i), 0.06, tileZ(r0.j), 0)));
   trains.push(tr);
 }
+function trainSign(tr, st) {
+  if (!tr.sign) { const c = document.createElement('canvas'); c.width = 256; c.height = 80; const g = c.getContext('2d');
+    g.fillStyle = 'rgba(30,110,220,.95)'; g.beginPath(); g.roundRect(4, 6, 248, 68, 22); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 36px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('🚉 정차 중', 128, 42);
+    const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tr.sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, depthTest: false, transparent: true })); tr.sign.scale.set(2, 0.62, 1); tr.sign.renderOrder = 12; scene.add(tr.sign); }
+  tr.sign.visible = true; tr.sign.position.set(tileX(st.i), (st.y || 0) + 2.6, tileZ(st.j));
+  // 손님 오르내리기: 역과 기차 사이에 작은 점들이 오가요
+  if (typeof spawnP === 'function') for (let q = 0; q < 10; q++) { const a = tiles[tr.to]; const f = Math.random(); spawnP(tileX(st.i) + (tileX(a.i) - tileX(st.i)) * f, 0.25, tileZ(st.j) + (tileZ(a.j) - tileZ(st.j)) * f, 0.08, 0.3, 0, 1.4, 0.2, { r: 1, g: 0.85, b: 0.5, a: 0.9 }, 0.3); }
+}
 function trainPos(tr) { const a = tiles[tr.from], b = tiles[tr.to]; const x = tileX(a.i) + (tileX(b.i) - tileX(a.i)) * tr.t, z = tileZ(a.j) + (tileZ(b.j) - tileZ(a.j)) * tr.t; const br = tr.t < 0.5 ? a.bridge : b.bridge; return new V3(x, br ? 0.2 : Math.max(0, landH(x, z)) + 0.07, z); }
+// 역 정차: 역 바로 옆 철로 칸 → 역
+let _stC = null, STOPS = new Map();
+function refreshStations() {
+  if (_stC === C) return; _stC = C; STOPS = new Map(); window.__STOPS = STOPS;
+  for (const t of tiles) if (t.type === 'station') {
+    const d = stationDir(t); if (d === null) continue;
+    for (const [dx, dz] of DIRS) { const n = tileAt(t.i + dx, t.j + dz); if (n && n.type === 'rail') STOPS.set(n.k, t.k); }
+    // 철로를 나중에 놓아도 승강장이 철로 쪽을 보도록 다시 돌려요
+    if (t.h && Math.abs((t.ry || 0) - d) > 1e-3) { t.ry = d; setModelMatrix(t.h, placeMatrix(tileX(t.i), t.y || 0, tileZ(t.j), d)); }
+  }
+}
 function updateTrains(dt) {
+  refreshStations();
   const want = railNetworkOK() ? Math.min(2, Math.max(1, (C.fac.station / 2) | 0)) : 0;
   if (trains.length < want && (trains.length === 0 || Math.random() < 0.01)) spawnTrain();
-  while (trains.length > want) { const tr = trains.pop(); tr.cars.forEach(removeModel); }
+  while (trains.length > want) { const tr = trains.pop(); tr.cars.forEach(removeModel); if (tr.sign) scene.remove(tr.sign); }
   for (let q = trains.length - 1; q >= 0; q--) {
     const tr = trains[q];
-    if (tiles[tr.from].type !== 'rail' || tiles[tr.to].type !== 'rail') { tr.cars.forEach(removeModel); trains.splice(q, 1); continue; }
-    tr.t += dt * tr.sp;
-    if (tr.t >= 1) {
+    if (!isRailT(tiles[tr.from]) || !isRailT(tiles[tr.to])) { tr.cars.forEach(removeModel); if (tr.sign) scene.remove(tr.sign); trains.splice(q, 1); continue; }
+    // 역에 다가가면 천천히 → 멈춰 손님을 태우고(잠시 쉼) → 다시 천천히 출발
+    if (tr.v == null) tr.v = 1;
+    if (tr.dwell > 0) { tr.dwell -= dt; tr.v = 0; if (tr.dwell <= 0) { tr.v = 0.05; if (tr.sign) tr.sign.visible = false; } }
+    else {
+      const stopAhead = STOPS.has(tr.to) && (tr.lastStop !== tr.to || tr.dist - (tr.stopD || 0) > 3);
+      const want = stopAhead ? Math.max(0.12, Math.min(1, (1 - tr.t) * 1.8)) : 1;
+      tr.v = want < tr.v ? want : Math.min(want, tr.v + dt * 0.6);
+    }
+    tr.t += dt * tr.sp * tr.v;
+    if (tr.t >= 1 && STOPS.has(tr.to) && (tr.lastStop !== tr.to || tr.dist - (tr.stopD || 0) > 3)) {
+      tr.t = 1; tr.lastStop = tr.to; tr.stopD = tr.dist; tr.dwell = 3.2; tr.v = 0; trainSign(tr, tiles[STOPS.get(tr.to)]);
+    }
+    if (tr.t >= 1 && !(tr.dwell > 0)) {
       const n1 = roadNeighbors(tr.to, 'rail').filter(k => k !== tr.from); const opts = n1.length ? n1 : roadNeighbors(tr.to, 'rail');
       if (!opts.length) { tr.t = 1; } else { tr.from = tr.to; tr.to = opts[(Math.random() * opts.length) | 0]; tr.t = 0; }
     }

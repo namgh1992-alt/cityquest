@@ -243,3 +243,32 @@ function updateNoRoadSigns(time) {
   }
   for (const s of NR.signs.values()) s.material.opacity = 0.75 + 0.25 * Math.sin(time * 4);
 }
+
+// ---- 건널목 차단기(빨강·흰 줄무늬 막대 + 경고등): 기차가 오면 내려가고 지나가면 올라가요
+const XG = new Map(); let _xgMat = null;
+function xingGate(t) {
+  if (!_xgMat) _xgMat = { post: new THREE.MeshStandardMaterial({ color: 0x2b2f36 }), red: new THREE.MeshStandardMaterial({ color: 0xd8282c }), white: new THREE.MeshStandardMaterial({ color: 0xf4f4f4 }),
+    lamp: new THREE.MeshStandardMaterial({ color: 0x551111, emissive: 0xff2020, emissiveIntensity: 0 }) };
+  const g = new THREE.Group(); const horiz = t.xingHoriz !== false; const arms = [], lamps = [];
+  for (const sd of [-1, 1]) {
+    const p = new THREE.Group(); const ox = horiz ? sd * 0.8 : sd * 0.62, oz = horiz ? sd * 0.62 : sd * 0.8;
+    p.position.set(ox, 0, oz);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.55, 8), _xgMat.post); post.position.y = 0.28; p.add(post);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.06, 0.3), _xgMat.white); sign.position.y = 0.55; sign.rotation.x = 0.7; if (horiz) sign.rotation.y = Math.PI / 2; p.add(sign);
+    for (const q of [-0.07, 0.07]) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), _xgMat.lamp.clone()); l.position.set(horiz ? 0 : q, 0.44, horiz ? q : 0); p.add(l); lamps.push(l); }
+    const pivot = new THREE.Group(); pivot.position.y = 0.32; p.add(pivot);
+    const arm = new THREE.Group(); for (let s = 0; s < 6; s++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.03), s % 2 ? _xgMat.white : _xgMat.red); b.position.y = 0.06 + s * 0.12; arm.add(b); }
+    pivot.add(arm); arms.push({ pivot, dir: sd, horiz });
+    g.add(p);
+  }
+  g.position.set(tileX(t.i), Math.max(0, tileH(t.i, t.j)), tileZ(t.j)); g.userData = { arms, lamps, a: 0 }; scene.add(g); return g;
+}
+function updateXings(time, dt) {
+  for (const [k, g] of XG) if (!tiles[k] || !tiles[k].xing) { scene.remove(g); XG.delete(k); }
+  for (const t of tiles) if (t.xing && !XG.has(t.k) && t.xingHoriz !== undefined) XG.set(t.k, xingGate(t));
+  for (const [k, g] of XG) {
+    const busy = xingBusy(k), U = g.userData; U.a += ((busy ? 1 : 0) - U.a) * Math.min(1, dt * 2.5);
+    for (const a of U.arms) { const ang = U.a * Math.PI / 2 * a.dir; if (a.horiz) a.pivot.rotation.z = ang; else a.pivot.rotation.x = -ang; }
+    U.lamps.forEach((l, i) => l.material.emissiveIntensity = busy ? ((Math.floor(time * 3) + i) % 2 ? 2 : 0) : 0);
+  }
+}

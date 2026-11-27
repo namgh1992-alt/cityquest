@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>차체 서피스 뷰어 — 3종 차량</title>
+<style>
+:root{--bg:#0e1116;--panel:#171b22;--line:#262c36;--ink:#e8edf3;--mute:#8b96a5;--acc:#4ea1ff}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:13px/1.45 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+#app{display:grid;grid-template-columns:1fr 300px;height:100%}
+#view{position:relative;overflow:hidden}canvas{display:block}
+#side{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#side h1{font-size:15px;margin:14px 14px 4px}#side .sub{color:var(--mute);margin:0 14px 10px;font-size:12px}
+.row{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
+button{background:#202630;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit;cursor:pointer}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff}button:hover{border-color:#3a4452}
+.lbl{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:6px 14px 6px}
+#tree{flex:1;overflow:auto;border-top:1px solid var(--line);padding:6px 6px 20px}
+.grp{margin:4px 0}.grp>label{display:flex;gap:6px;align-items:center;padding:4px 8px;font-weight:600;cursor:pointer}
+.grp ul{list-style:none;margin:0;padding:0 0 0 26px;display:none}.grp.open ul{display:block}
+.grp li{display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer;color:#c8d1dc;font-size:12px}
+.grp li:hover{background:#202630}.grp li.sel{background:#22406a;color:#fff}
+.tw{margin-left:auto;color:var(--mute);font-size:11px;cursor:pointer}
+#info{position:absolute;left:12px;bottom:12px;background:rgba(18,22,28,.88);border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-width:360px;font-size:12px;display:none}
+#info b{font-size:13px}#info .k{color:var(--mute)}
+#hud{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap}
+#stat{position:absolute;right:12px;top:12px;color:var(--mute);font-size:11px;text-align:right}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:14px;background:var(--bg)}
+input[type=color]{width:34px;height:28px;border:1px solid var(--line);border-radius:6px;background:none;padding:0}
+@media (max-width:820px){#app{grid-template-columns:1fr}#side{height:42vh}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="app">
+  <div id="view">
+    <div id="hud"></div>
+    <div id="stat"></div>
+    <div id="info"></div>
+    <div id="load">모델 불러오는 중…</div>
+  </div>
+  <div id="side">
+    <h1 id="title">차체 서피스 뷰어</h1>
+    <p class="sub" id="desc"></p>
+    <div class="lbl">차량</div><div class="row" id="cars"></div>
+    <div class="lbl">보기</div><div class="row" id="views"></div>
+    <div class="lbl">표시</div>
+    <div class="row">
+      <button id="bWire">와이어프레임</button><button id="bExplode">분해도</button><button id="bGap">패널 경계 강조</button>
+      <label style="display:flex;align-items:center;gap:6px;color:var(--mute)">도색 <input type="color" id="paint"></label>
+    </div>
+    <div class="lbl">부품 (눌러서 선택 · 체크로 표시/숨김)</div>
+    <div id="tree"></div>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+const CARS = [
+  { key: 'p911', name: '911 Carrera (992)', desc: '2도어 스포츠 쿠페 · 길이 4,519 · 폭 1,852 · 높이 1,297 · 휠베이스 2,450 mm', paint: '#b9bec4' },
+  { key: 'xc90', name: 'XC90', desc: '대형 SUV · 길이 4,953 · 폭 1,931 · 높이 1,776 · 휠베이스 2,984 mm', paint: '#9aa3ab' },
+  { key: 'charger', name: 'Charger 1969', desc: '클래식 머슬 세단(B-body) · 길이 5,082 · 폭 1,894 · 높이 1,346 · 휠베이스 2,794 mm', paint: '#2559b8' },
+];
+const GROUP_KO = { body: '외부 차체 패널', greenhouse: '유리·필러(캐빈)', glass: '유리', trim: '몰딩·프레임', lights: '조명', exterior: '외장 부품', wheels: '휠·브레이크', chassis: '하부·서스펜션' };
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05; renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a1f27);
+const pmrem = new THREE.PMREMGenerator(renderer); scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(-4, 6, 3); scene.add(key);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(9, 64), new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.9 })); ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const grid = new THREE.GridHelper(14, 28, 0x2f3845, 0x262d38); grid.position.y = 0.001; scene.add(grid);
+const persp = new THREE.PerspectiveCamera(30, 1, 0.05, 200); persp.position.set(-5.2, 2.4, 4.4);
+const ortho = new THREE.OrthographicCamera(-3, 3, 2, -2, 0.05, 200); let camera = persp;
+const controls = new OrbitControls(persp, renderer.domElement); controls.target.set(0, 0.55, 0); controls.enableDamping = true;
+const ocontrols = new OrbitControls(ortho, renderer.domElement); ocontrols.enabled = false;
+function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); persp.aspect = w / h; persp.updateProjectionMatrix(); fitOrtho(); }
+let orthoSpan = 3.2;
+function fitOrtho() { const w = view.clientWidth, h = view.clientHeight, a = w / h; ortho.left = -orthoSpan * a; ortho.right = orthoSpan * a; ortho.top = orthoSpan; ortho.bottom = -orthoSpan; ortho.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+
+// glTF(+Y 위) 기준: 앞 = +X? 스펙은 앞=-X(블렌더) → glTF 에서도 -X 가 앞, 오른쪽 = -Z(glTF)
+const VIEWS = [['three', '3/4'], ['front', '앞'], ['rear', '뒤'], ['left', '왼쪽'], ['right', '오른쪽'], ['top', '위']];
+function setView(v) {
+  document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  const c = cur && cur.size ? cur.size : new THREE.Vector3(5, 1.5, 2), y = 0.6;
+  if (v === 'three') { camera = persp; controls.enabled = true; ocontrols.enabled = false; persp.position.set(-5.4, 2.3, 4.6); controls.target.set(0, 0.55, 0); return; }
+  camera = ortho; controls.enabled = false; ocontrols.enabled = true; ocontrols.enableRotate = false;
+  const P = { front: [-12, y, 0], rear: [12, y, 0], left: [0, y, 12], right: [0, y, -12], top: [0, 12, 0] }[v];
+  orthoSpan = v === 'front' || v === 'rear' ? 1.25 : (v === 'top' ? 2.9 : 1.6); fitOrtho();
+  ortho.up.set(v === 'top' ? -1 : 0, v === 'top' ? 0 : 1, 0); ortho.up.set(0, 1, 0); if (v === 'top') ortho.up.set(1, 0, 0);
+  ortho.position.set(...P); ocontrols.target.set(0, v === 'top' ? 0 : y, 0); ortho.lookAt(ocontrols.target); ocontrols.update();
+}
+window.__cam = (p, t) => { camera = persp; controls.enabled = true; ocontrols.enabled = false; persp.position.set(...p); controls.target.set(...t); };
+VIEWS.forEach(([k, n]) => { const b = document.createElement('button'); b.textContent = n; b.dataset.v = k; b.onclick = () => setView(k); document.getElementById('views').append(b); });
+
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+const cache = {}; let cur = null, selected = null, wire = false, explode = false, gapHi = false;
+async function loadCar(k) {
+  if (cache[k]) return cache[k];
+  const mod = await import('./' + k + '_glb.js');
+  const ab = await (await fetch('data:application/octet-stream;base64,' + mod.default)).arrayBuffer();
+  const g = await loader.parseAsync(ab, '');
+  const root = g.scene; const meshes = [];
+  root.traverse(o => { if (o.isMesh) { o.userData.base = o.position.clone(); o.material = o.material.clone(); o.userData.mat0 = o.material; meshes.push(o); } });
+  const box = new THREE.Box3().setFromObject(root); const size = box.getSize(new THREE.Vector3());
+  root.position.y -= box.min.y; root.position.x -= (box.min.x + box.max.x) / 2; root.position.z -= (box.min.z + box.max.z) / 2;
+  return cache[k] = { root, meshes, size, tris: meshes.reduce((a, m) => a + m.geometry.index.count / 3, 0) };
+}
+function groupOf(o) { let p = o.parent; const chain = []; while (p) { chain.push(p.name); p = p.parent; } const g = chain.find(n => GROUP_KO[n]) || (chain.find(n => /^wheel_/.test(n)) ? 'wheels' : 'body'); return g; }
+function buildTree(c) {
+  const T = document.getElementById('tree'); T.innerHTML = ''; const by = {};
+  c.meshes.forEach(m => { const g = groupOf(m); (by[g] = by[g] || []).push(m); });
+  Object.entries(by).sort().forEach(([g, list]) => {
+    const d = document.createElement('div'); d.className = 'grp';
+    d.innerHTML = `<label><input type="checkbox" checked> ${GROUP_KO[g] || g} <span class="tw">${list.length}개 ▸</span></label><ul></ul>`;
+    const ul = d.querySelector('ul'), cb = d.querySelector('input');
+    cb.onchange = () => { list.forEach(m => m.visible = cb.checked); ul.querySelectorAll('input').forEach(i => i.checked = cb.checked); };
+    d.querySelector('.tw').onclick = e => { e.preventDefault(); d.classList.toggle('open'); };
+    list.sort((a, b) => a.name.localeCompare(b.name)).forEach(m => {
+      const li = document.createElement('li'); li.innerHTML = `<input type="checkbox" checked><span>${m.name}</span>`; li.dataset.uuid = m.uuid;
+      li.querySelector('input').onclick = e => { e.stopPropagation(); m.visible = e.target.checked; };
+      li.onclick = () => select(m); ul.append(li); m.userData.li = li;
+    });
+    T.append(d);
+  });
+}
+function select(m) {
+  if (selected) { selected.material = selected.userData.mat0; selected.userData.li && selected.userData.li.classList.remove('sel'); }
+  selected = m; const I = document.getElementById('info');
+  if (!m) { I.style.display = 'none'; return; }
+  const hm = m.userData.mat0.clone(); hm.emissive = new THREE.Color(0x2a6cff); hm.emissiveIntensity = 0.55; hm.wireframe = wire; m.material = hm;
+  m.userData.li && (m.userData.li.classList.add('sel'), m.userData.li.scrollIntoView({ block: 'nearest' }), m.userData.li.closest('.grp').classList.add('open'));
+  const bb = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3()); const ex = m.userData; const x = m.parent && m.parent.userData || {};
+  const e = (m.userData && m.userData) || {}; const tri = m.geometry.index.count / 3;
+  I.innerHTML = `<b>${m.name}</b><br><span class="k">그룹</span> ${GROUP_KO[groupOf(m)] || groupOf(m)} · <span class="k">재질</span> ${(m.userData.material_id) || m.userData.mat0.name}<br><span class="k">크기</span> ${bb.x.toFixed(2)} × ${bb.z.toFixed(2)} × ${bb.y.toFixed(2)} m · <span class="k">삼각형</span> ${tri.toLocaleString()}${m.userData.joints ? `<br><span class="k">접합</span> ${m.userData.joints}` : ''}`;
+  I.style.display = 'block';
+}
+const ray = new THREE.Raycaster(), mv = new THREE.Vector2(); let down = null;
+renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || !cur) return;
+  const r = renderer.domElement.getBoundingClientRect(); mv.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(mv, camera); const hit = ray.intersectObjects(cur.meshes.filter(m => m.visible && !/gap_shell/.test(m.name)), false)[0]; select(hit ? hit.object : null);
+});
+function applyWire() { cur.meshes.forEach(m => { m.userData.mat0.wireframe = wire; if (m.material !== m.userData.mat0) m.material.wireframe = wire; }); }
+function applyExplode() {
+  cur.meshes.forEach(m => {
+    const b = m.userData.base; m.position.copy(b); if (!explode) return;
+    const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()); const g = groupOf(m);
+    const k = { body: 0.35, greenhouse: 0.55, glass: 0.55, trim: 0.4, lights: 0.6, exterior: 0.5, wheels: 0.45, chassis: 0.0 }[g] ?? 0.3;
+    const d = new THREE.Vector3(c.x * 0.25, (c.y - 0.6) * 0.6 + (g === 'greenhouse' || g === 'glass' ? 0.35 : 0), c.z * 0.9).multiplyScalar(k);
+    m.parent.worldToLocal(d.add(m.parent.getWorldPosition(new THREE.Vector3()))); m.position.add(d);
+  });
+}
+function applyGap() { cur.meshes.forEach(m => { if (/gap_shell/.test(m.name)) { m.material = m.userData.mat0.clone(); m.material.color.set(gapHi ? 0xff4d4d : 0x050608); m.material.emissive = new THREE.Color(gapHi ? 0xff2020 : 0); } }); }
+document.getElementById('bWire').onclick = e => { wire = !wire; e.target.classList.toggle('on', wire); applyWire(); };
+document.getElementById('bExplode').onclick = e => { explode = !explode; e.target.classList.toggle('on', explode); applyExplode(); };
+document.getElementById('bGap').onclick = e => { gapHi = !gapHi; e.target.classList.toggle('on', gapHi); applyGap(); };
+document.getElementById('paint').oninput = e => cur && cur.meshes.forEach(m => { if (m.userData.mat0.name === 'paint') { m.userData.mat0.color.set(e.target.value); } });
+async function show(k) {
+  document.getElementById('load').style.display = 'grid';
+  document.querySelectorAll('#cars button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  if (cur) scene.remove(cur.root); select(null);
+  const c = await loadCar(k); cur = c; scene.add(c.root); buildTree(c); applyWire(); applyExplode(); applyGap();
+  const C = CARS.find(x => x.key === k); document.getElementById('title').textContent = C.name; document.getElementById('desc').textContent = C.desc; document.getElementById('paint').value = C.paint;
+  document.getElementById('stat').innerHTML = `부품 ${c.meshes.length}개 · 삼각형 ${Math.round(c.tris).toLocaleString()}`;
+  document.getElementById('load').style.display = 'none';
+}
+CARS.forEach(c => { const b = document.createElement('button'); b.textContent = c.name; b.dataset.k = c.key; b.onclick = () => show(c.key); document.getElementById('cars').append(b); });
+window.__viewer = { show, setView, select, get cur() { return cur; }, set wire(v) { wire = v; applyWire(); } };
+resize(); setView('three'); show(new URLSearchParams(location.search).get('car') || 'p911').then(() => { const v = new URLSearchParams(location.search).get('view'); if (v) setView(v); window.__ready = true; });
+renderer.setAnimationLoop(() => { if (controls.enabled) controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
