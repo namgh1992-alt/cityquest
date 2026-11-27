@@ -716,7 +716,7 @@ function checkQuest() {
 
 // ---------------------------------------------------------------- vehicles (batched)
 // 기본 구성: 일반 세단·SUV 가 가장 많아요(전체의 약 70%)
-const VEH = [['v_sedan', 24], ['v_sedan2', 14], ['v_suv', 22], ['v_hatch', 9], ['v_taxi', 5], ['v_van', 5], ['v_pickup', 3], ['v_bike', 3], ['v_truck', 1.5], ['v_lux', 1.5], ['v_coupe', 0.8], ['v_sport', 0.4], ['v_sport_o', 0.3], ['v_sport2', 0.4]];
+const VEH = [['v_sedan', 16], ['v_sedan2', 12], ['v_suv', 17], ['v_hatch', 10], ['v_van', 7], ['v_taxi', 6], ['v_pickup', 5], ['v_lux', 5], ['v_coupe', 4], ['v_bike', 3], ['v_truck', 2], ['v_sport', 1.8], ['v_sport2', 1.8], ['v_sport_o', 1.4]];
 const cars = [];
 const CAR_LEN = { v_bike: 0.32, v_hatch: 0.56, v_sedan: 0.66, v_sedan2: 0.66, v_lux: 0.74, v_sport: 0.66, v_sport_o: 0.66, v_sport2: 0.66, v_coupe: 0.64, v_taxi: 0.66, v_police: 0.66, v_suv: 0.7, v_pickup: 0.72, v_van: 0.74, v_truck: 1.1, v_mixer: 1.1, v_fire: 1.1, v_tanker: 1.2, v_bus: 1.3, v_container: 1.4, veh_bus: 1.3 };
 const carLen = m => CAR_LEN[m] || 0.7;
@@ -727,11 +727,13 @@ function buildCarGrid() {
   for (const c of cars) put(c);
   if (typeof buses !== 'undefined') for (const b of buses) if (b.pos) put(b);
 }
-function gapAhead(c, fx, fz) { // 같은 차로에서 앞에 있는 차까지 남은 여유 거리 (없으면 Infinity)
+const SAFE_GAP = 0.24;   // 멈춰 설 때 앞차와 띄우는 안전거리(차 길이의 약 1/3)
+let gapBlocker = null;
+function gapAhead(c, fx, fz) { gapBlocker = null; // 같은 차로에서 앞에 있는 차까지 남은 여유 거리 (없으면 Infinity)
   let best = Infinity; const cx = Math.floor(c.pos.x / 2), cz = Math.floor(c.pos.z / 2);
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const L = carGrid.get((cx + a) + ',' + (cz + b)); if (!L) continue;
     for (const o of L) { if (o === c) continue; const dx = o.pos.x - c.pos.x, dz = o.pos.z - c.pos.z; const along = dx * fx + dz * fz; if (along <= 0.02 || along > 2.2) continue;
-      if (Math.abs(dz * fx - dx * fz) > 0.24) continue; best = Math.min(best, along - ((c.len || 0.7) + (o.len || 0.7)) / 2 - 0.1); } }
+      if (Math.abs(dz * fx - dx * fz) > 0.24) continue; const g = along - ((c.len || 0.7) + (o.len || 0.7)) / 2 - SAFE_GAP; if (g < best) { best = g; gapBlocker = o; } } }
   return best;
 }
 // 차가 나타나는 곳 둘레(반경 4칸)를 살펴 동네에 맞는 차를 골라요
@@ -758,6 +760,9 @@ function pickVehicle(k) {
     L.push(['v_truck', h * 0.45], ['v_container', h * 0.25], ['v_tanker', h * 0.15], ['v_mixer', h * 0.15], ['v_pickup', A.ind * 6]);
   }
   if (C.fac.police) L.push(['v_police', 1.2]); if (C.fac.fire) L.push(['v_fire', 0.5]);
+  // 지금 도로에 이미 많은 차종은 덜, 적은 차종은 더 → 여러 차가 고르게 보여요
+  if (cars.length > 8) { const tot = L.reduce((a, b) => a + b[1], 0), cnt = {}; for (const c of cars) cnt[c.model] = (cnt[c.model] || 0) + 1;
+    for (const e of L) { const want = e[1] / tot * cars.length, have = cnt[e[0]] || 0; e[1] *= Math.max(0.25, Math.min(2.5, (want + 1) / (have + 1))); } }
   let s = L.reduce((a, b) => a + b[1], 0) * Math.random(); for (const [n, w] of L) { s -= w; if (s <= 0) return n; } return 'v_sedan';
 }
 function roadNeighbors(k, type = DRIVE) { const ty = Array.isArray(type) ? type : [type]; const t = tiles[k]; const out = []; for (const [dx, dz] of DIRS) { const n = tileAt(t.i + dx, t.j + dz); if (n && ty.includes(n.type)) out.push(n.k); } return out; }
@@ -792,8 +797,11 @@ function updateCars(dt) {
     const A = tiles[c.from], Bt = tiles[c.to]; let fx = Bt.i - A.i, fz = Bt.j - A.j; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
     if (c.ghost > 0) { c.ghost -= dt; c.v = Math.min(1, c.v + dt); }
     else { const g = gapAhead(c, fx, fz);
-      if (g <= 0) { c.v = 0; c.wait += dt; if (c.wait > 1.6) { c.ghost = 0.9; c.wait = 0; } } // 교차로 교착이면 잠깐 양보받아 지나가요
-      else { c.wait = 0; const want = Math.min(1, g / 0.45); c.v = want < c.v ? want : c.v + (want - c.v) * (1 - Math.exp(-3 * dt)); } }
+      if (g <= 0) { c.v = 0; c.wait += dt;
+        // 같은 방향 줄서기에서는 절대 겹치지 않고 기다려요. 엇갈린 교차로 교착일 때만 잠깐 양보받아 지나가요
+        const o = gapBlocker, same = o && (() => { const a = tiles[o.from], b = tiles[o.to]; return (b.i - a.i) * fx + (b.j - a.j) * fz > 0.5; })();
+        if (c.wait > (same ? 9 : 1.6)) { c.ghost = same ? 0 : 0.9; c.wait = same ? 6 : 0; } }
+      else { c.wait = 0; const want = Math.min(1, g / 0.8); c.v = want < c.v ? want : c.v + (want - c.v) * (1 - Math.exp(-3 * dt)); } }
     c.t += c.v * dt * c.sp * 1.15 / (1 + tc * 0.9 * rushFactor()) * (tiles[c.to].type === 'hwy' ? (has('highspeed') ? 2.5 : 1.9) : 1);
     if (c.t >= 1) {
       const n1 = roadNeighbors(c.to).filter(k => k !== c.from); const opts = n1.length ? n1 : roadNeighbors(c.to);
