@@ -371,6 +371,8 @@ function envMul() { return clamp(0.5 + 0.5 * (S.budget.env ?? 100) / 100, 0.5, 1
 function facDept(f) { for (const [d, D] of Object.entries(DEPTS)) if (D.fac.includes(f)) return d; return null; }
 const has = p => !!(S.policies && S.policies[p]);
 function districtBonus(t, kind) { const D = DISTRICTS[districtOf(t.i, t.j)]; return D && D.bonus === kind ? 1.5 : 1; }
+// 도로와 떨어져 있어도 작동하는 시설
+const ROAD_FREE = new Set(['solar', 'wind', 'power', 'recycle', 'pump', 'waterworks', 'sewage', 'levee']);
 function computeAll() {
   const NN = N * N;
   const pol = new Float32Array(NN), noise = new Float32Array(NN), soil = new Float32Array(NN), lv = new Float32Array(NN).fill(30), traffic = new Float32Array(NN), cov = {};
@@ -388,6 +390,24 @@ function computeAll() {
       if (mode === 'add') arr[k] += v * (1 - d / (r + 1)); else arr[k] = Math.max(arr[k], Math.min(1, v * (1 - 0.4 * d / Math.max(1, r))));
     }
   };
+  // ---- 도로 연결: 이어진 도로끼리 같은 번호(덩어리)를 매겨요
+  const rcomp = new Int32Array(NN).fill(-1); let ncomp = 0;
+  for (const t of tiles) if (isDrive(t.type) && rcomp[t.k] < 0) { const q = [t.k]; rcomp[t.k] = ncomp;
+    while (q.length) { const k = q.pop(), a = tiles[k]; for (const [dx, dz] of DIRS) { const n = tileAt(a.i + dx, a.j + dz); if (n && isDrive(n.type) && rcomp[n.k] < 0) { rcomp[n.k] = ncomp; q.push(n.k); } } }
+    ncomp++; }
+  const adjComps = (i, j, out) => { for (const [dx, dz] of [[0, 0], ...DIRS]) { const n = tileAt(i + dx, j + dz); if (n && rcomp[n.k] >= 0) out.add(rcomp[n.k]); } return out; };
+  const facComps = (t, fz) => { const s = new Set(); for (let a = 0; a < fz; a++) for (let b = 0; b < fz; b++) adjComps(t.i + a, t.j + b, s); return s; };
+  const spreadVia = (arr, i0, j0, v, r, comps, fz, si, sj) => {   // 같은 도로망으로 닿는 칸에만 효과
+    const R = Math.ceil(r), tmp = new Set();
+    for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) {
+      const i = i0 + di, j = j0 + dj; if (i < 0 || j < 0 || i >= N || j >= N) continue;
+      const d = Math.hypot(di, dj); if (d > r) continue;
+      const own = i >= si && i < si + fz && j >= sj && j < sj + fz;
+      if (!own) { tmp.clear(); adjComps(i, j, tmp); let ok = false; for (const c of tmp) if (comps.has(c)) { ok = true; break; } if (!ok) continue; }
+      const k = idxOf(i, j); arr[k] = Math.max(arr[k], Math.min(1, v * (1 - 0.4 * d / Math.max(1, r))));
+    }
+  };
+  const noRoad = [];
   const nearWater = (t, r = 3) => { for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) { const n = tileAt(t.i + di, t.j + dj); if (n && (n.type === 'water' || n.bridge)) return true; } return false; };
   // 고속도로
   const hwyOK = new Uint8Array(NN), nearHwy = new Uint8Array(NN); let hwyN = 0;
@@ -418,11 +438,16 @@ function computeAll() {
       let on = true; const fz = F.size || 1, ci = t.i + (fz > 1 ? Math.floor(fz / 2) : 0), cj = t.j + (fz > 1 ? Math.floor(fz / 2) : 0), rr = F.r + (fz - 1) * 0.5;
       if (F.needRail && stationDir(t) === null) on = false;
       if (F.needWater && !nearWater(t, 1)) on = false;
+      // 공공시설은 도로와 닿아 있어야 일해요(멀리 있어도 되는 발전·상하수·재활용·제방 시설은 빼고)
+      let comps = null; t.noRoad = false;
+      if ((F.cat === 'pub' || F.cat === 'transit') && !ROAD_FREE.has(t.type)) {
+        comps = facComps(t, fz); if (!comps.size) { on = false; t.noRoad = true; noRoad.push(t.k); fac[t.type]--; }
+      }
       const mult = F.cat === 'rural' || t.type === 'wind' ? districtBonus(t, t.type === 'fishery' ? 'fishery' : (['farm_rice', 'farm_field', 'ranch'].includes(t.type) ? 'farm' : 'hill')) : 1;
       if (F.pol) spread(pol, ci, cj, -F.pol * mult, rr);
       if (F.pol && t.type.startsWith('tree')) spread(noise, ci, cj, -2, 2);
       if (F.lv) spread(lv, ci, cj, F.lv * (has('greenbelt') && t.type.startsWith('tree') ? 1.4 : 1), rr);
-      if (F.cov && on) F.cov.forEach(c => spread(cov[c], ci, cj, budgetMul(c) * (c === 'bus' ? transitCovMul(t, RS) : 1), rr, 'max'));
+      if (F.cov && on) F.cov.forEach(c => { const v = budgetMul(c) * (c === 'bus' ? transitCovMul(t, RS) : 1); if (comps) spreadVia(cov[c], ci, cj, v, rr, comps, fz, t.i, t.j); else spread(cov[c], ci, cj, v, rr, 'max'); });
       if (t.type.startsWith('tree')) treesN++; if (t.type === 'flower' || t.type === 'garden') flowers++; if (F.cov && F.cov.includes('park')) parks++;
       if (F.cat === 'rural') { ruralN++; jobs1 += F.jobs || 0; let f = (F.food || 0) * mult * (has('organic') ? 0.8 : 1); if (t.type === 'fishery') f *= on ? 1 : 0; food += f;
         if (['farm_rice', 'farm_field', 'orchard', 'ranch'].includes(t.type) && !has('organic')) { spread(soil, ci, cj, 3, 2); if (nearWater(t, 2)) waterLoad += 1.2; } }
@@ -542,7 +567,7 @@ function computeAll() {
   };
   const TX = S.taxes || TAX_DEF; demand.res = clamp(demand.res - (TX.res - 9) * 0.03, -1, 1); demand.com = clamp(demand.com - (TX.com - 9) * 0.035, -1, 1); demand.ind = clamp(demand.ind - (TX.ind - 9) * 0.04, -1, 1);
   const avgLvRes = pop ? resLvSum / Math.max(1, popByLv.reduce((a, b) => a + b, 0)) : 30;
-  return { histN, leisureTour: Math.round(leisureTour * 0.35), RS, leisureN, leisureJobs, avgLvRes, hwyOK, nearHwy, hwyN, logiN, logiJobs, logiIncome: Math.round(logiJobs * 0.2), districts: S.unlocked.length, pol, noise, soil, lv, tmap: traffic, cov, avg, fac, res, com, ind, zoned, roads, rails, trees: treesN + parks * 3, flowers, parks, pop, jobs, jobsC, jobsI, jobsP, jobs1, env, safety, welfare,
+  return { noRoad, histN, leisureTour: Math.round(leisureTour * 0.35), RS, leisureN, leisureJobs, avgLvRes, hwyOK, nearHwy, hwyN, logiN, logiJobs, logiIncome: Math.round(logiJobs * 0.2), districts: S.unlocked.length, pol, noise, soil, lv, tmap: traffic, cov, avg, fac, res, com, ind, zoned, roads, rails, trees: treesN + parks * 3, flowers, parks, pop, jobs, jobsC, jobsI, jobsP, jobs1, env, safety, welfare,
     traffic: trafficScore, sat, civic, satBase, rating, demand, polRes, noiseRes, lvRes, congK, waterBad, waterQ, unemp, solved: S.solved, projectsDone: S.projectsDone, planted: S.planted, decoN, lv5com, small,
     modes, ages, powerSup, powerDem, powerR, waterSup, waterDem, waterR, connected, goods, foodOut, foodNeed, foodSurplus, exportInc, importCost, tourism, ind3, cbd, ruralN, forestR, slopeDev, avgPolAll, avgNoise, avgSoil, garbageCap,
     promoDone: Object.keys(PROMO).filter(k => S.projects['promo_' + k] && S.projects['promo_' + k].status === 'done').length };

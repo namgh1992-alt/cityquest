@@ -218,3 +218,28 @@ function updateRouteGlow(time) {
     beam.material.opacity = free ? 0.4 + 0.4 * (0.5 + 0.5 * Math.sin(time * 6)) : 0.1; beam.visible = st !== 'used';
   }
 }
+
+// ---- 도로와 안 닿은 공공시설 위에 '🚧 도로 필요' 표지
+const NR = { C: null, signs: new Map(), told: new Set(), tex: null };
+function noRoadTex() {
+  if (NR.tex) return NR.tex;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(255,196,0,.95)'; g.beginPath(); g.roundRect(4, 8, 248, 80, 26); g.fill(); g.lineWidth = 6; g.strokeStyle = '#1b1b1b'; g.stroke();
+  g.fillStyle = '#1b1b1b'; g.font = 'bold 40px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('🚧 도로 필요', 128, 50);
+  NR.tex = new THREE.CanvasTexture(c); NR.tex.colorSpace = THREE.SRGBColorSpace; return NR.tex;
+}
+function updateNoRoadSigns(time) {
+  if (!C) return;
+  if (NR.C !== C) {
+    NR.C = C; const now = new Set(C.noRoad || []);
+    for (const [k, s] of NR.signs) if (!now.has(k) || !tiles[k] || !FAC[tiles[k].type]) { scene.remove(s); NR.signs.delete(k); }
+    for (const k of now) if (!NR.signs.has(k)) {
+      const t = tiles[k], fz = FAC[t.type].size || 1;
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: noRoadTex(), depthTest: false, transparent: true })); s.renderOrder = 12; s.scale.set(2.6, 0.98, 1);
+      s.position.set(tileX(t.i) + (fz - 1), Math.max(0, tileH(t.i, t.j)) + 3.2 + fz * 0.6, tileZ(t.j) + (fz - 1)); scene.add(s); NR.signs.set(k, s);
+      if (!NR.told.has(k)) { NR.told.add(k); toast(`🚧 ${FAC[t.type].name}${(c => (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28) ? '이' : '가')(FAC[t.type].name.charCodeAt(FAC[t.type].name.length - 1))} 도로와 닿지 않아 아직 일하지 못해요. 바로 옆까지 도로를 이어 주세요.`, 'warn'); }
+    }
+    for (const k of [...NR.told]) if (!now.has(k)) NR.told.delete(k);
+  }
+  for (const s of NR.signs.values()) s.material.opacity = 0.75 + 0.25 * Math.sin(time * 4);
+}

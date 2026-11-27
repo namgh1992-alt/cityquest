@@ -1852,6 +1852,8 @@ function envMul() { return clamp(0.5 + 0.5 * (S.budget.env ?? 100) / 100, 0.5, 1
 function facDept(f) { for (const [d, D] of Object.entries(DEPTS)) if (D.fac.includes(f)) return d; return null; }
 const has = p => !!(S.policies && S.policies[p]);
 function districtBonus(t, kind) { const D = DISTRICTS[districtOf(t.i, t.j)]; return D && D.bonus === kind ? 1.5 : 1; }
+// 도로와 떨어져 있어도 작동하는 시설
+const ROAD_FREE = new Set(['solar', 'wind', 'power', 'recycle', 'pump', 'waterworks', 'sewage', 'levee']);
 function computeAll() {
   const NN = N * N;
   const pol = new Float32Array(NN), noise = new Float32Array(NN), soil = new Float32Array(NN), lv = new Float32Array(NN).fill(30), traffic = new Float32Array(NN), cov = {};
@@ -1869,6 +1871,24 @@ function computeAll() {
       if (mode === 'add') arr[k] += v * (1 - d / (r + 1)); else arr[k] = Math.max(arr[k], Math.min(1, v * (1 - 0.4 * d / Math.max(1, r))));
     }
   };
+  // ---- 도로 연결: 이어진 도로끼리 같은 번호(덩어리)를 매겨요
+  const rcomp = new Int32Array(NN).fill(-1); let ncomp = 0;
+  for (const t of tiles) if (isDrive(t.type) && rcomp[t.k] < 0) { const q = [t.k]; rcomp[t.k] = ncomp;
+    while (q.length) { const k = q.pop(), a = tiles[k]; for (const [dx, dz] of DIRS) { const n = tileAt(a.i + dx, a.j + dz); if (n && isDrive(n.type) && rcomp[n.k] < 0) { rcomp[n.k] = ncomp; q.push(n.k); } } }
+    ncomp++; }
+  const adjComps = (i, j, out) => { for (const [dx, dz] of [[0, 0], ...DIRS]) { const n = tileAt(i + dx, j + dz); if (n && rcomp[n.k] >= 0) out.add(rcomp[n.k]); } return out; };
+  const facComps = (t, fz) => { const s = new Set(); for (let a = 0; a < fz; a++) for (let b = 0; b < fz; b++) adjComps(t.i + a, t.j + b, s); return s; };
+  const spreadVia = (arr, i0, j0, v, r, comps, fz, si, sj) => {   // 같은 도로망으로 닿는 칸에만 효과
+    const R = Math.ceil(r), tmp = new Set();
+    for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) {
+      const i = i0 + di, j = j0 + dj; if (i < 0 || j < 0 || i >= N || j >= N) continue;
+      const d = Math.hypot(di, dj); if (d > r) continue;
+      const own = i >= si && i < si + fz && j >= sj && j < sj + fz;
+      if (!own) { tmp.clear(); adjComps(i, j, tmp); let ok = false; for (const c of tmp) if (comps.has(c)) { ok = true; break; } if (!ok) continue; }
+      const k = idxOf(i, j); arr[k] = Math.max(arr[k], Math.min(1, v * (1 - 0.4 * d / Math.max(1, r))));
+    }
+  };
+  const noRoad = [];
   const nearWater = (t, r = 3) => { for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) { const n = tileAt(t.i + di, t.j + dj); if (n && (n.type === 'water' || n.bridge)) return true; } return false; };
   // 고속도로
   const hwyOK = new Uint8Array(NN), nearHwy = new Uint8Array(NN); let hwyN = 0;
@@ -1899,11 +1919,16 @@ function computeAll() {
       let on = true; const fz = F.size || 1, ci = t.i + (fz > 1 ? Math.floor(fz / 2) : 0), cj = t.j + (fz > 1 ? Math.floor(fz / 2) : 0), rr = F.r + (fz - 1) * 0.5;
       if (F.needRail && stationDir(t) === null) on = false;
       if (F.needWater && !nearWater(t, 1)) on = false;
+      // 공공시설은 도로와 닿아 있어야 일해요(멀리 있어도 되는 발전·상하수·재활용·제방 시설은 빼고)
+      let comps = null; t.noRoad = false;
+      if ((F.cat === 'pub' || F.cat === 'transit') && !ROAD_FREE.has(t.type)) {
+        comps = facComps(t, fz); if (!comps.size) { on = false; t.noRoad = true; noRoad.push(t.k); fac[t.type]--; }
+      }
       const mult = F.cat === 'rural' || t.type === 'wind' ? districtBonus(t, t.type === 'fishery' ? 'fishery' : (['farm_rice', 'farm_field', 'ranch'].includes(t.type) ? 'farm' : 'hill')) : 1;
       if (F.pol) spread(pol, ci, cj, -F.pol * mult, rr);
       if (F.pol && t.type.startsWith('tree')) spread(noise, ci, cj, -2, 2);
       if (F.lv) spread(lv, ci, cj, F.lv * (has('greenbelt') && t.type.startsWith('tree') ? 1.4 : 1), rr);
-      if (F.cov && on) F.cov.forEach(c => spread(cov[c], ci, cj, budgetMul(c) * (c === 'bus' ? transitCovMul(t, RS) : 1), rr, 'max'));
+      if (F.cov && on) F.cov.forEach(c => { const v = budgetMul(c) * (c === 'bus' ? transitCovMul(t, RS) : 1); if (comps) spreadVia(cov[c], ci, cj, v, rr, comps, fz, t.i, t.j); else spread(cov[c], ci, cj, v, rr, 'max'); });
       if (t.type.startsWith('tree')) treesN++; if (t.type === 'flower' || t.type === 'garden') flowers++; if (F.cov && F.cov.includes('park')) parks++;
       if (F.cat === 'rural') { ruralN++; jobs1 += F.jobs || 0; let f = (F.food || 0) * mult * (has('organic') ? 0.8 : 1); if (t.type === 'fishery') f *= on ? 1 : 0; food += f;
         if (['farm_rice', 'farm_field', 'orchard', 'ranch'].includes(t.type) && !has('organic')) { spread(soil, ci, cj, 3, 2); if (nearWater(t, 2)) waterLoad += 1.2; } }
@@ -2023,7 +2048,7 @@ function computeAll() {
   };
   const TX = S.taxes || TAX_DEF; demand.res = clamp(demand.res - (TX.res - 9) * 0.03, -1, 1); demand.com = clamp(demand.com - (TX.com - 9) * 0.035, -1, 1); demand.ind = clamp(demand.ind - (TX.ind - 9) * 0.04, -1, 1);
   const avgLvRes = pop ? resLvSum / Math.max(1, popByLv.reduce((a, b) => a + b, 0)) : 30;
-  return { histN, leisureTour: Math.round(leisureTour * 0.35), RS, leisureN, leisureJobs, avgLvRes, hwyOK, nearHwy, hwyN, logiN, logiJobs, logiIncome: Math.round(logiJobs * 0.2), districts: S.unlocked.length, pol, noise, soil, lv, tmap: traffic, cov, avg, fac, res, com, ind, zoned, roads, rails, trees: treesN + parks * 3, flowers, parks, pop, jobs, jobsC, jobsI, jobsP, jobs1, env, safety, welfare,
+  return { noRoad, histN, leisureTour: Math.round(leisureTour * 0.35), RS, leisureN, leisureJobs, avgLvRes, hwyOK, nearHwy, hwyN, logiN, logiJobs, logiIncome: Math.round(logiJobs * 0.2), districts: S.unlocked.length, pol, noise, soil, lv, tmap: traffic, cov, avg, fac, res, com, ind, zoned, roads, rails, trees: treesN + parks * 3, flowers, parks, pop, jobs, jobsC, jobsI, jobsP, jobs1, env, safety, welfare,
     traffic: trafficScore, sat, civic, satBase, rating, demand, polRes, noiseRes, lvRes, congK, waterBad, waterQ, unemp, solved: S.solved, projectsDone: S.projectsDone, planted: S.planted, decoN, lv5com, small,
     modes, ages, powerSup, powerDem, powerR, waterSup, waterDem, waterR, connected, goods, foodOut, foodNeed, foodSurplus, exportInc, importCost, tourism, ind3, cbd, ruralN, forestR, slopeDev, avgPolAll, avgNoise, avgSoil, garbageCap,
     promoDone: Object.keys(PROMO).filter(k => S.projects['promo_' + k] && S.projects['promo_' + k].status === 'done').length };
@@ -2865,6 +2890,31 @@ function updateRouteGlow(time) {
   }
 }
 
+// ---- 도로와 안 닿은 공공시설 위에 '🚧 도로 필요' 표지
+const NR = { C: null, signs: new Map(), told: new Set(), tex: null };
+function noRoadTex() {
+  if (NR.tex) return NR.tex;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(255,196,0,.95)'; g.beginPath(); g.roundRect(4, 8, 248, 80, 26); g.fill(); g.lineWidth = 6; g.strokeStyle = '#1b1b1b'; g.stroke();
+  g.fillStyle = '#1b1b1b'; g.font = 'bold 40px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('🚧 도로 필요', 128, 50);
+  NR.tex = new THREE.CanvasTexture(c); NR.tex.colorSpace = THREE.SRGBColorSpace; return NR.tex;
+}
+function updateNoRoadSigns(time) {
+  if (!C) return;
+  if (NR.C !== C) {
+    NR.C = C; const now = new Set(C.noRoad || []);
+    for (const [k, s] of NR.signs) if (!now.has(k) || !tiles[k] || !FAC[tiles[k].type]) { scene.remove(s); NR.signs.delete(k); }
+    for (const k of now) if (!NR.signs.has(k)) {
+      const t = tiles[k], fz = FAC[t.type].size || 1;
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: noRoadTex(), depthTest: false, transparent: true })); s.renderOrder = 12; s.scale.set(2.6, 0.98, 1);
+      s.position.set(tileX(t.i) + (fz - 1), Math.max(0, tileH(t.i, t.j)) + 3.2 + fz * 0.6, tileZ(t.j) + (fz - 1)); scene.add(s); NR.signs.set(k, s);
+      if (!NR.told.has(k)) { NR.told.add(k); toast(`🚧 ${FAC[t.type].name}${(c => (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28) ? '이' : '가')(FAC[t.type].name.charCodeAt(FAC[t.type].name.length - 1))} 도로와 닿지 않아 아직 일하지 못해요. 바로 옆까지 도로를 이어 주세요.`, 'warn'); }
+    }
+    for (const k of [...NR.told]) if (!now.has(k)) NR.told.delete(k);
+  }
+  for (const s of NR.signs.values()) s.material.opacity = 0.75 + 0.25 * Math.sin(time * 4);
+}
+
 // ===================== 주민 토론 · 계절 · 업적 · 인구 변화 · 재개발 · 시나리오 =====================
 const FACES = ['👩', '👨', '👵', '👴', '🧑', '👧', '👦', '👩‍🦱', '🧔', '👩‍🦳'];
 const NAMES = ['김민지', '이준호', '박순자', '최영수', '윤재석', '정하은', '한서준', '조은비', '강도윤', '장미숙']; // FACES와 같은 순서(얼굴과 나이가 어울리는 이름)
@@ -3565,7 +3615,7 @@ function setTool(t) {
   else if (t.kind === 'hwy') h = '🛣️ 고속도로: 끌어서 놓아요 (칸당 💰40, 고가·다리 💰120). 서쪽 입구 고속도로와 이어져야 차가 다녀요. 🏭공업지구를 고속도로 3칸 안에 두면 물류 가점(성장↑·땅값 조건↓·추가 수입)!';
   else if (t.kind === 'rail') h = '🛤️ 철도: 끌어서 놓아요 (칸당 💰25, 철교 💰90). 철도 옆에 🚉기차역을 지으면 기차가 다녀요.';
   else if (t.kind === 'zone') h = `${ZONES[t.zone].icon} ${ZONES[t.zone].name}: 끌어서 네모로 지정 (칸당 💰${ZONES[t.zone].cost}). 5단계까지 자라요!`;
-  else if (t.kind === 'fac') { const F = FAC[t.fac]; h = `${F.icon} ${F.name} (💰${fmt(F.cost)}${F.upkeep ? `, 하루 운영비 ${F.upkeep}` : ''}, 영향 ${F.r}칸): ${F.desc}`; }
+  else if (t.kind === 'fac') { const F = FAC[t.fac]; h = `${F.icon} ${F.name} (💰${fmt(F.cost)}${F.upkeep ? `, 하루 운영비 ${F.upkeep}` : ''}, 영향 ${F.r}칸): ${F.desc}${(F.cat === 'pub' || F.cat === 'transit') && !ROAD_FREE.has(t.fac) ? ' 🛣️ 도로와 닿게 지어야 일해요.' : ''}`; }
   else if (t.kind === 'deco') { const D = DECO[t.deco]; h = `${D.icon} ${D.name} (칸당 💰${D.cost}): ${D.desc} 도로를 끌어서 골라요.`; }
   else if (t.kind === 'terra') { const D = TERRA[t.op]; h = `${D.icon} ${D.name} (칸당 💰${D.cost}): ${D.desc}`; }
   else if (t.kind === 'tram') h = '🚋 트램 선로: 일반 도로를 끌어서 선로를 깔아요 (칸당 💰30). 4칸 이상 이어지면 트램이 다녀요.';
@@ -3922,7 +3972,7 @@ function inspect(t) {
     if (tipL.length) body += `<div class="fb mid">💡 ${tipL.join('<br>💡 ')}</div>`;
   } else if (FAC[t.type]) {
     const F = FAC[t.type]; title = `${F.icon} ${F.name}`;
-    body = `<p style="line-height:1.6">${F.desc}${F.needRail && stationDir(t) === null ? ' <b style="color:#e5484d">철도와 붙어 있지 않아 아직 효과가 없어요!</b>' : ''}</p><div class="kv"><b>영향 범위</b><span>${F.r}칸</span><b>하루 운영비</b><span>💰${F.upkeep}</span><b>💎 땅값</b><span>${Math.round(C.lv[k])}</span></div>`;
+    body = `<p style="line-height:1.6">${F.desc}${F.needRail && stationDir(t) === null ? ' <b style="color:#e5484d">철도와 붙어 있지 않아 아직 효과가 없어요!</b>' : ''}${t.noRoad ? ' <b style="color:#e5484d">🚧 도로와 닿지 않아 아직 일하지 못해요! 바로 옆까지 도로를 이어 주세요.</b>' : ''}</p>${(F.cat === 'pub' || F.cat === 'transit') ? `<p style="font-size:12px;opacity:.8">${ROAD_FREE.has(t.type) ? '🏭 이 시설은 도로와 떨어져 있어도 일해요.' : '🛣️ 도로로 이어진 동네에만 효과가 닿아요.'}</p>` : ''}<div class="kv"><b>영향 범위</b><span>${F.r}칸</span><b>하루 운영비</b><span>💰${F.upkeep}</span><b>💎 땅값</b><span>${Math.round(C.lv[k])}</span></div>`;
   } else if (t.type === 'road') { title = t.bridge ? '🌉 다리' : '🛣️ 도로'; body = `<div class="kv"><b>교통량</b><span>${C.tmap[k] < 0.6 ? '🟢 원활' : C.tmap[k] < 1.1 ? '🟡 조금 막힘' : '🔴 혼잡'}</span><b>거리 꾸미기</b><span>${['가로수', '가로등', 'CCTV'].filter((n, q) => t.deco & (1 << q)).join(', ') || '없음 (💡거리 도구로 꾸며 보세요)'}</span></div>`; }
   else if (t.type === 'hwy') { title = t.bridge ? '🌉 고속도로 다리' : '🛣️ 고속도로'; body = `<p>${C.hwyOK[k] ? '✅ 서쪽 입구와 이어져 다른 도시로 갈 수 있어요.' : '⚠️ 아직 서쪽 입구 고속도로와 이어지지 않았어요.'} 고속도로 3칸 안의 공업지구는 <b>물류 가점</b>을 받아요.</p>`; }
   else if (t.type === 'rail') { title = t.bridge ? '🌉 철교' : '🛤️ 철도'; body = '<p>철도 옆에 🚉기차역이 있으면 기차가 달려요.</p>'; }
@@ -4349,7 +4399,7 @@ function frame() {
     for (const g of markers.values()) { g.userData.sprite.position.y = g.userData.base + Math.sin(tNow * 3) * 0.25; const s = 1 + ((tNow * 0.8) % 1) * 1.2; g.userData.ring.scale.set(s, s, 1); g.userData.ring.material.opacity = 0.9 * (1 - ((tNow * 0.8) % 1)); }
     if (targetRing.visible) targetRing.material.opacity = 0.6 + 0.4 * Math.sin(tNow * 4);
   }
-  animLandmarks(dt, performance.now() / 1000); updateRouteGlow(performance.now() / 1000);
+  animLandmarks(dt, performance.now() / 1000); updateRouteGlow(performance.now() / 1000); updateNoRoadSigns(performance.now() / 1000);
   for (const t of tiles) if (t.extra && !t.extra.userData.kind) { if (t.extra.userData.spin) t.extra.userData.spin.forEach((g, i) => g.rotation.z += dt * (1.3 + i * 0.25)); else t.extra.rotation.z += dt * 1.6; }
   for (let q = anims.length - 1; q >= 0; q--) { const a = anims[q]; a.a += dt; const x = Math.min(1, a.a / a.d); const e = 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
     const ee = x >= 1 ? 1 : Math.max(0.01, e);

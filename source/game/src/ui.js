@@ -96,7 +96,7 @@ function setTool(t) {
   else if (t.kind === 'hwy') h = '🛣️ 고속도로: 끌어서 놓아요 (칸당 💰40, 고가·다리 💰120). 서쪽 입구 고속도로와 이어져야 차가 다녀요. 🏭공업지구를 고속도로 3칸 안에 두면 물류 가점(성장↑·땅값 조건↓·추가 수입)!';
   else if (t.kind === 'rail') h = '🛤️ 철도: 끌어서 놓아요 (칸당 💰25, 철교 💰90). 철도 옆에 🚉기차역을 지으면 기차가 다녀요.';
   else if (t.kind === 'zone') h = `${ZONES[t.zone].icon} ${ZONES[t.zone].name}: 끌어서 네모로 지정 (칸당 💰${ZONES[t.zone].cost}). 5단계까지 자라요!`;
-  else if (t.kind === 'fac') { const F = FAC[t.fac]; h = `${F.icon} ${F.name} (💰${fmt(F.cost)}${F.upkeep ? `, 하루 운영비 ${F.upkeep}` : ''}, 영향 ${F.r}칸): ${F.desc}`; }
+  else if (t.kind === 'fac') { const F = FAC[t.fac]; h = `${F.icon} ${F.name} (💰${fmt(F.cost)}${F.upkeep ? `, 하루 운영비 ${F.upkeep}` : ''}, 영향 ${F.r}칸): ${F.desc}${(F.cat === 'pub' || F.cat === 'transit') && !ROAD_FREE.has(t.fac) ? ' 🛣️ 도로와 닿게 지어야 일해요.' : ''}`; }
   else if (t.kind === 'deco') { const D = DECO[t.deco]; h = `${D.icon} ${D.name} (칸당 💰${D.cost}): ${D.desc} 도로를 끌어서 골라요.`; }
   else if (t.kind === 'terra') { const D = TERRA[t.op]; h = `${D.icon} ${D.name} (칸당 💰${D.cost}): ${D.desc}`; }
   else if (t.kind === 'tram') h = '🚋 트램 선로: 일반 도로를 끌어서 선로를 깔아요 (칸당 💰30). 4칸 이상 이어지면 트램이 다녀요.';
@@ -453,7 +453,7 @@ function inspect(t) {
     if (tipL.length) body += `<div class="fb mid">💡 ${tipL.join('<br>💡 ')}</div>`;
   } else if (FAC[t.type]) {
     const F = FAC[t.type]; title = `${F.icon} ${F.name}`;
-    body = `<p style="line-height:1.6">${F.desc}${F.needRail && stationDir(t) === null ? ' <b style="color:#e5484d">철도와 붙어 있지 않아 아직 효과가 없어요!</b>' : ''}</p><div class="kv"><b>영향 범위</b><span>${F.r}칸</span><b>하루 운영비</b><span>💰${F.upkeep}</span><b>💎 땅값</b><span>${Math.round(C.lv[k])}</span></div>`;
+    body = `<p style="line-height:1.6">${F.desc}${F.needRail && stationDir(t) === null ? ' <b style="color:#e5484d">철도와 붙어 있지 않아 아직 효과가 없어요!</b>' : ''}${t.noRoad ? ' <b style="color:#e5484d">🚧 도로와 닿지 않아 아직 일하지 못해요! 바로 옆까지 도로를 이어 주세요.</b>' : ''}</p>${(F.cat === 'pub' || F.cat === 'transit') ? `<p style="font-size:12px;opacity:.8">${ROAD_FREE.has(t.type) ? '🏭 이 시설은 도로와 떨어져 있어도 일해요.' : '🛣️ 도로로 이어진 동네에만 효과가 닿아요.'}</p>` : ''}<div class="kv"><b>영향 범위</b><span>${F.r}칸</span><b>하루 운영비</b><span>💰${F.upkeep}</span><b>💎 땅값</b><span>${Math.round(C.lv[k])}</span></div>`;
   } else if (t.type === 'road') { title = t.bridge ? '🌉 다리' : '🛣️ 도로'; body = `<div class="kv"><b>교통량</b><span>${C.tmap[k] < 0.6 ? '🟢 원활' : C.tmap[k] < 1.1 ? '🟡 조금 막힘' : '🔴 혼잡'}</span><b>거리 꾸미기</b><span>${['가로수', '가로등', 'CCTV'].filter((n, q) => t.deco & (1 << q)).join(', ') || '없음 (💡거리 도구로 꾸며 보세요)'}</span></div>`; }
   else if (t.type === 'hwy') { title = t.bridge ? '🌉 고속도로 다리' : '🛣️ 고속도로'; body = `<p>${C.hwyOK[k] ? '✅ 서쪽 입구와 이어져 다른 도시로 갈 수 있어요.' : '⚠️ 아직 서쪽 입구 고속도로와 이어지지 않았어요.'} 고속도로 3칸 안의 공업지구는 <b>물류 가점</b>을 받아요.</p>`; }
   else if (t.type === 'rail') { title = t.bridge ? '🌉 철교' : '🛤️ 철도'; body = '<p>철도 옆에 🚉기차역이 있으면 기차가 달려요.</p>'; }
@@ -880,7 +880,7 @@ function frame() {
     for (const g of markers.values()) { g.userData.sprite.position.y = g.userData.base + Math.sin(tNow * 3) * 0.25; const s = 1 + ((tNow * 0.8) % 1) * 1.2; g.userData.ring.scale.set(s, s, 1); g.userData.ring.material.opacity = 0.9 * (1 - ((tNow * 0.8) % 1)); }
     if (targetRing.visible) targetRing.material.opacity = 0.6 + 0.4 * Math.sin(tNow * 4);
   }
-  animLandmarks(dt, performance.now() / 1000); updateRouteGlow(performance.now() / 1000);
+  animLandmarks(dt, performance.now() / 1000); updateRouteGlow(performance.now() / 1000); updateNoRoadSigns(performance.now() / 1000);
   for (const t of tiles) if (t.extra && !t.extra.userData.kind) { if (t.extra.userData.spin) t.extra.userData.spin.forEach((g, i) => g.rotation.z += dt * (1.3 + i * 0.25)); else t.extra.rotation.z += dt * 1.6; }
   for (let q = anims.length - 1; q >= 0; q--) { const a = anims[q]; a.a += dt; const x = Math.min(1, a.a / a.d); const e = 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
     const ee = x >= 1 ? 1 : Math.max(0.01, e);
