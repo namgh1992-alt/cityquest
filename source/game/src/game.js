@@ -260,10 +260,10 @@ function buildDeco(t) {
 
 // ---------------------------------------------------------------- flat layer (roads, rails, empty zones)
 let flatDirty = true, flatGroup = null;
-function roadKit(t) {
+function roadKit(t, deckOnly = false) {
   const k = new Kit(), mask = nb(t, DRIVE), bridge = t.bridge;
   const y0 = bridge ? 0.2 : 0.05;
-  if (bridge) { k.box(2, 0.14, 2, MAT.asphalt, 0, 0.06, 0); k.cyl(0.18, 0.24, 0.8, MAT.concrete, 0, -0.75, 0, 10); }
+  if (bridge) { k.box(2, 0.14, 2, MAT.asphalt, 0, 0.06, 0); if (!deckOnly) k.cyl(0.18, 0.24, 0.8, MAT.concrete, 0, -0.75, 0, 10); }
   else k.box(2, 0.05, 2, MAT.asphalt, 0, 0, 0);
   const cnt = mask.filter(Boolean).length;
   for (let d = 0; d < 4; d++) {
@@ -358,6 +358,7 @@ function rebuildFlat() {
   const roadY = (x, z) => { const h = landH(x, z); if (h <= 0) return 0; const sl = Math.abs(landH(x + 0.25, z) - landH(x - 0.25, z)) + Math.abs(landH(x, z + 0.25) - landH(x, z - 0.25)); return h + Math.min(0.08, sl * 0.12); };
   for (const t of tiles) {
     const ox = tileX(t.i), oz = tileZ(t.j);
+    if (t.type === 'road' && t.bridge) { const pk = new Kit(); for (const sd of [-1, 1]) pk.cyl(0.16, 0.22, 0.95, MAT.concrete, sd * 0.95, -0.8, sd * 0.95, 10); all.take(pk, ox, oz, null); continue; }   // 도개교: 상판은 따로(ext_ships)
     if (t.type === 'road') { all.take(roadKit(t), ox, oz, t.bridge ? null : roadY); if (t.xing) all.take(xingKit(t), ox, oz, roadY); }
     else if (t.type === 'hwy') all.take(hwyKit(t), ox, oz, t.bridge ? null : roadY);
     else if (t.type === 'rail') all.take(railKit(t), ox, oz, t.bridge ? null : roadY);
@@ -367,7 +368,7 @@ function rebuildFlat() {
     for (const k of NATURAL) { const t = tiles[k]; if (!t || t.type !== 'water') continue; DIRS.forEach(([dx, dz]) => { const n = tileAt(t.i + dx, t.j + dz); if (!n || n.type === 'water' || n.bridge) return; const horiz = dz !== 0;
       lk.box(horiz ? 2.02 : 0.16, 0.45, horiz ? 0.16 : 2.02, MAT.concrete, tileX(t.i) + dx * 0.92, -0.25, tileZ(t.j) + dz * 0.92); lk.box(horiz ? 2.02 : 0.2, 0.04, horiz ? 0.2 : 2.02, MAT.white, tileX(t.i) + dx * 0.92, 0.2, tileZ(t.j) + dz * 0.92); }); }
     all.take(lk, 0, 0, null); }
-  flatGroup = all.build(true); scene.add(flatGroup);
+  flatGroup = all.build(true); scene.add(flatGroup); if (typeof buildDrawbridges === 'function') buildDrawbridges();
   try { rebuildParked(); } catch (e) { console.warn(e); }
 }
 
@@ -847,6 +848,7 @@ function updateCars(dt) {
       if (!o) jLock.set(c.to, c);
       else if (o !== c && c.t >= 0.36) { hold = true; c.jw = (c.jw || 0) + dt; if (c.jw > 7) { c.jw = 0; c.ghost = 0.9; } }
     }
+    if (!hold && isDrawB(tiles[c.to]) && drawBusy(c.to, c.from) && c.t > 0.15 && c.t < 0.38) hold = true;   // 도개교가 열리면 다리 앞에서 대기
     if (!hold && tiles[c.to].xing && xingBusy(c.to) && c.t > 0.15 && c.t < 0.38) hold = true;   // 차단기 내려가면 건널목 앞에서 대기
     if (!hold) c.jw = 0;
     const tc = C.tmap[c.to] || 0;

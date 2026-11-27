@@ -1741,10 +1741,10 @@ function buildDeco(t) {
 
 // ---------------------------------------------------------------- flat layer (roads, rails, empty zones)
 let flatDirty = true, flatGroup = null;
-function roadKit(t) {
+function roadKit(t, deckOnly = false) {
   const k = new Kit(), mask = nb(t, DRIVE), bridge = t.bridge;
   const y0 = bridge ? 0.2 : 0.05;
-  if (bridge) { k.box(2, 0.14, 2, MAT.asphalt, 0, 0.06, 0); k.cyl(0.18, 0.24, 0.8, MAT.concrete, 0, -0.75, 0, 10); }
+  if (bridge) { k.box(2, 0.14, 2, MAT.asphalt, 0, 0.06, 0); if (!deckOnly) k.cyl(0.18, 0.24, 0.8, MAT.concrete, 0, -0.75, 0, 10); }
   else k.box(2, 0.05, 2, MAT.asphalt, 0, 0, 0);
   const cnt = mask.filter(Boolean).length;
   for (let d = 0; d < 4; d++) {
@@ -1839,6 +1839,7 @@ function rebuildFlat() {
   const roadY = (x, z) => { const h = landH(x, z); if (h <= 0) return 0; const sl = Math.abs(landH(x + 0.25, z) - landH(x - 0.25, z)) + Math.abs(landH(x, z + 0.25) - landH(x, z - 0.25)); return h + Math.min(0.08, sl * 0.12); };
   for (const t of tiles) {
     const ox = tileX(t.i), oz = tileZ(t.j);
+    if (t.type === 'road' && t.bridge) { const pk = new Kit(); for (const sd of [-1, 1]) pk.cyl(0.16, 0.22, 0.95, MAT.concrete, sd * 0.95, -0.8, sd * 0.95, 10); all.take(pk, ox, oz, null); continue; }   // 도개교: 상판은 따로(ext_ships)
     if (t.type === 'road') { all.take(roadKit(t), ox, oz, t.bridge ? null : roadY); if (t.xing) all.take(xingKit(t), ox, oz, roadY); }
     else if (t.type === 'hwy') all.take(hwyKit(t), ox, oz, t.bridge ? null : roadY);
     else if (t.type === 'rail') all.take(railKit(t), ox, oz, t.bridge ? null : roadY);
@@ -1848,7 +1849,7 @@ function rebuildFlat() {
     for (const k of NATURAL) { const t = tiles[k]; if (!t || t.type !== 'water') continue; DIRS.forEach(([dx, dz]) => { const n = tileAt(t.i + dx, t.j + dz); if (!n || n.type === 'water' || n.bridge) return; const horiz = dz !== 0;
       lk.box(horiz ? 2.02 : 0.16, 0.45, horiz ? 0.16 : 2.02, MAT.concrete, tileX(t.i) + dx * 0.92, -0.25, tileZ(t.j) + dz * 0.92); lk.box(horiz ? 2.02 : 0.2, 0.04, horiz ? 0.2 : 2.02, MAT.white, tileX(t.i) + dx * 0.92, 0.2, tileZ(t.j) + dz * 0.92); }); }
     all.take(lk, 0, 0, null); }
-  flatGroup = all.build(true); scene.add(flatGroup);
+  flatGroup = all.build(true); scene.add(flatGroup); if (typeof buildDrawbridges === 'function') buildDrawbridges();
   try { rebuildParked(); } catch (e) { console.warn(e); }
 }
 
@@ -2328,6 +2329,7 @@ function updateCars(dt) {
       if (!o) jLock.set(c.to, c);
       else if (o !== c && c.t >= 0.36) { hold = true; c.jw = (c.jw || 0) + dt; if (c.jw > 7) { c.jw = 0; c.ghost = 0.9; } }
     }
+    if (!hold && isDrawB(tiles[c.to]) && drawBusy(c.to, c.from) && c.t > 0.15 && c.t < 0.38) hold = true;   // 도개교가 열리면 다리 앞에서 대기
     if (!hold && tiles[c.to].xing && xingBusy(c.to) && c.t > 0.15 && c.t < 0.38) hold = true;   // 차단기 내려가면 건널목 앞에서 대기
     if (!hold) c.jw = 0;
     const tc = C.tmap[c.to] || 0;
@@ -2987,6 +2989,138 @@ function updateXings(time, dt) {
     const busy = xingBusy(k), U = g.userData; U.a += ((busy ? 1 : 0) - U.a) * Math.min(1, dt * 2.5);
     for (const a of U.arms) { const ang = U.a * Math.PI / 2 * a.dir; if (a.horiz) a.pivot.rotation.z = ang; else a.pivot.rotation.x = -ang; }
     U.lamps.forEach((l, i) => l.material.emissiveIntensity = busy ? ((Math.floor(time * 3) + i) % 2 ? 2 : 0) : 0);
+  }
+}
+
+
+// =====================================================================================
+//  배 운항: 화물 항구·여객선 터미널을 지으면 배가 물길을 따라 맵 밖과 항구 사이를 오가요.
+//  물길 위 도로 다리는 도개교가 되어 배가 오면 들어 올려지고, 차들은 다리 앞에서 기다려요.
+// =====================================================================================
+const isWaterT = t => !!t && (t.type === 'water' || !!t.bridge);
+const isDrawB = t => !!t && t.bridge && t.type === 'road';
+const SHIP = { C: null, ports: [], list: [], net: null };
+function portDock(t) {
+  const fp = footprint(t.i, t.j, 2).filter(Boolean), wet = fp.filter(x => x.bridge), keys = new Set(fp.map(x => x.k));
+  for (const w of wet) for (const [dx, dz] of DIRS) { const n = tileAt(w.i + dx, w.j + dz); if (n && n.type === 'water' && !keys.has(n.k)) return n.k; }
+  return wet.length ? wet[0].k : null;
+}
+function waterBFS(src) {   // 출발점에서 모든 물 칸까지 이전 칸 기록
+  const prev = new Int32Array(N * N).fill(-2); prev[src] = -1; const q = [src]; let h = 0;
+  while (h < q.length) { const k = q[h++], t = tiles[k];
+    for (const [dx, dz] of DIRS) { const n = tileAt(t.i + dx, t.j + dz); if (n && prev[n.k] === -2 && isWaterT(n)) { prev[n.k] = k; q.push(n.k); } } }
+  return { prev, order: q };
+}
+function pathTo(B, dst) { const out = []; let k = dst; if (B.prev[k] === -2) return null; while (k >= 0) { out.push(k); k = B.prev[k]; } return out.reverse(); }
+const onEdge = t => t.i === 0 || t.j === 0 || t.i === N - 1 || t.j === N - 1;
+function refreshShipNet() {
+  if (SHIP.C === C) return; SHIP.C = C;
+  const ports = tiles.filter(t => (t.type === 'port_cargo' || t.type === 'port_ferry') && FAC[t.type]).map(t => ({ t, k: t.k, kind: t.type, dock: portDock(t) })).filter(p => p.dock != null);
+  for (const p of ports) {
+    const B = waterBFS(p.dock); p.B = B;
+    p.edges = B.order.filter(k => onEdge(tiles[k])); p.far = B.order[B.order.length - 1];
+    p.links = ports.filter(o => o !== p && B.prev[o.dock] !== -2);
+  }
+  // 없어진 항구의 배는 정리
+  for (const s of SHIP.list) if (!ports.some(p => p.k === s.port.k)) s.dead = true;
+  SHIP.list = SHIP.list.filter(s => { if (s.dead) { removeModel(s.h); return false; } return true; });
+  for (const p of ports) {
+    const old = SHIP.list.filter(s => s.port.k === p.k); old.forEach(s => s.port = p);
+    const want = 2;
+    for (let q = old.length; q < want; q++) SHIP.list.push(newShip(p, q));
+  }
+  SHIP.ports = ports;
+}
+function newShip(p, q) {
+  const model = p.kind === 'port_ferry' ? 'ship_ferry_mv' : (q % 2 ? 'ship_tanker_mv' : 'ship_cargo_mv');
+  const s = { port: p, model, h: addModel(model, placeMatrix(0, -50, 0)), pos: new V3(), yaw: 0, path: null, seg: 0, u: 0, state: 'dock', wait: q === 0 ? 2 : 0.5 + Math.random() * 2, sp: model === 'ship_ferry_mv' ? 1.0 : 0.75, v: 0 };
+  const d = tiles[p.dock]; s.pos.set(tileX(d.i), 0, tileZ(d.j)); s.at = p.dock;
+  if (q === 1) { s.state = 'out'; s.wait = 1 + Math.random() * 3; }   // 두 번째 배는 바다(맵 밖)에서 들어와요
+  return s;
+}
+// 칸 목록 → 오른쪽 차로로 비켜 가는 점 목록(바깥 끝은 맵 밖으로 4칸 더)
+function shipPoints(keys, outStart, outEnd) {
+  const P = keys.map(k => new V3(tileX(tiles[k].i), 0, tileZ(tiles[k].j)));
+  const ext = (a, b) => { const d = a.clone().sub(b).normalize(); return [1, 2, 3, 4].map(m => a.clone().addScaledVector(d, m * 2)); };
+  if (outStart && P.length > 1) P.unshift(...ext(P[0], P[1]).reverse());
+  if (outEnd && P.length > 1) P.push(...ext(P[P.length - 1], P[P.length - 2]));
+  const Q = P.map((p, i) => { const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)]; const d = b.clone().sub(a); const L = d.length() || 1; return p.clone().add(new V3(-d.z / L * 0.32, 0, d.x / L * 0.32)); });
+  return { P: Q, keys: (outStart ? [-1, -1, -1, -1] : []).concat(keys, outEnd ? [-1, -1, -1, -1] : []) };
+}
+function planTrip(s) {
+  const p = s.port; let route = null;
+  if (s.state === 'out') {   // 맵 밖 → 항구
+    if (!p.edges.length) { s.state = 'dock'; s.wait = 3; return; }
+    const e = p.edges[(Math.random() * p.edges.length) | 0]; route = shipPoints(pathTo(p.B, e).reverse(), true, false); s.dest = { kind: 'dock', k: p.dock };
+  } else {                   // 항구 → (여객선은 이어진 다른 항구로 자주) / 맵 밖 / 가장 먼 물
+    const toPort = p.links.length && (s.model === 'ship_ferry_mv' ? Math.random() < 0.6 : Math.random() < 0.2);
+    if (toPort) { const o = p.links[(Math.random() * p.links.length) | 0]; route = shipPoints(pathTo(p.B, o.dock), false, false); s.dest = { kind: 'port', port: o }; }
+    else if (p.edges.length) { const e = p.edges[(Math.random() * p.edges.length) | 0]; route = shipPoints(pathTo(p.B, e), false, true); s.dest = { kind: 'out' }; }
+    else { route = shipPoints(pathTo(p.B, p.far), false, false); s.dest = { kind: 'turn' }; }
+  }
+  if (!route || route.P.length < 2) { s.state = 'dock'; s.wait = 4; return; }
+  s.path = route.P; s.pkeys = route.keys; s.seg = 0; s.u = 0; s.state = 'sail'; s.v = 0;
+}
+// ---- 도개교
+const DB = new Map();   // k -> { g, leaves, open, want }
+function buildDrawbridges() {
+  for (const [k, b] of DB) { scene.remove(b.g); DB.delete(k); }
+  for (const t of tiles) if (isDrawB(t)) {
+    const m = nb(t, DRIVE), alongX = m[1] || m[3] || !(m[0] || m[2]);
+    const g = new THREE.Group(); g.position.set(tileX(t.i), 0, tileZ(t.j)); const leaves = [];
+    for (const sd of [-1, 1]) {
+      const pv = new THREE.Group(); if (alongX) pv.position.x = sd; else pv.position.z = sd;
+      const deck = roadKit(t, true).build(false);
+      if (alongX) { deck.scale.x = 0.5; deck.position.x = -sd * 0.5; } else { deck.scale.z = 0.5; deck.position.z = -sd * 0.5; }
+      pv.add(deck); g.add(pv); leaves.push({ pv, sd, alongX });
+      // 다리 끝 신호등(빨강)
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshStandardMaterial({ color: 0x551111, emissive: 0xff2020, emissiveIntensity: 0 }));
+      lamp.position.set(alongX ? sd * 1.05 : 0.85, 0.75, alongX ? 0.85 : sd * 1.05); g.add(lamp); leaves[leaves.length - 1].lamp = lamp;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 6), new THREE.MeshStandardMaterial({ color: 0x2b2f36 })); post.position.set(lamp.position.x, 0.45, lamp.position.z); g.add(post);
+    }
+    scene.add(g); DB.set(t.k, { g, leaves, open: 0, want: false });
+  }
+  // 이어진 다리 칸들은 한 덩어리(span)로 함께 열고 닫아요
+  const seen = new Set();
+  for (const k of DB.keys()) { if (seen.has(k)) continue; const span = []; const q = [k]; seen.add(k);
+    while (q.length) { const a = q.pop(); span.push(a); const t = tiles[a]; for (const [dx, dz] of DIRS) { const n = tileAt(t.i + dx, t.j + dz); if (n && DB.has(n.k) && !seen.has(n.k)) { seen.add(n.k); q.push(n.k); } } }
+    const S = { keys: span, want: false, open: 0 }; for (const a of span) DB.get(a).span = S; }
+}
+function drawBusy(k, fromK) { const b = DB.get(k); if (!b) return false; if (fromK != null && b.span.keys.includes(fromK)) return false; return b.span.want || b.span.open > 0.02; }
+function carOnTile(k) { const t = tiles[k], x = tileX(t.i), z = tileZ(t.j); return cars.some(c => Math.abs(c.pos.x - x) < 1.05 && Math.abs(c.pos.z - z) < 1.05); }
+function updateShips(dt, time) {
+  if (!C || !tiles.length) return;
+  refreshShipNet();
+  for (const b of DB.values()) { b.want = false; b.span.want = false; }
+  for (const s of SHIP.list) {
+    if (s.state === 'dock' || s.state === 'out') {
+      s.wait -= dt; if (s.state === 'out') setModelMatrix(s.h, placeMatrix(0, -50, 0));
+      if (s.wait <= 0) planTrip(s);
+      if (s.state === 'dock') { const bob = Math.sin(time * 0.8 + s.yaw) * 0.01; setModelMatrix(s.h, placeMatrix(s.pos.x, bob, s.pos.z, s.yaw, 1, 0.8)); }
+      continue;
+    }
+    // 항해: 앞 2칸 안에 도개교가 있으면 열어 달라고 하고, 다 열릴 때까지 기다려요
+    let block = false;
+    for (let a = s.seg; a <= Math.min(s.pkeys.length - 1, s.seg + 2); a++) { const k = s.pkeys[a]; if (k >= 0 && isDrawB(tiles[k])) { const b = DB.get(k); if (b) { b.span.want = true; if (a === s.seg + 1 && b.span.open < 0.95 && s.u > 0.3) block = true; } } }
+    const wantV = block ? 0 : 1; s.v += (wantV - s.v) * Math.min(1, dt * (wantV ? 0.8 : 3));
+    s.u += dt * s.sp * s.v / Math.max(0.2, s.path[s.seg].distanceTo(s.path[s.seg + 1]));
+    while (s.u >= 1 && s.seg < s.path.length - 2) { s.u -= 1; s.seg++; }
+    const a = s.path[s.seg], b = s.path[s.seg + 1], p = a.clone().lerp(b, Math.min(1, s.u));
+    s.pos.lerp(p, 1 - Math.exp(-6 * dt)); let d = Math.atan2(-(b.z - a.z), b.x - a.x) - s.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); s.yaw += d * (1 - Math.exp(-2.5 * dt));
+    setModelMatrix(s.h, placeMatrix(s.pos.x, 0, s.pos.z, s.yaw, 1, 0.8));
+    if (s.seg >= s.path.length - 2 && s.u >= 1) {   // 도착
+      const D = s.dest;
+      if (D.kind === 'out') { s.state = 'out'; s.wait = 5 + Math.random() * 8; }
+      else if (D.kind === 'turn') { const r = shipPoints(pathTo(s.port.B, s.port.far).reverse(), false, false); s.path = r.P; s.pkeys = r.keys; s.seg = 0; s.u = 0; s.dest = { kind: 'dock' }; }
+      else { if (D.kind === 'port') s.port = D.port; s.state = 'dock'; s.wait = 5 + Math.random() * 4; }
+    }
+  }
+  // 도개교 열고 닫기(다리 위에 차가 있으면 다 지나갈 때까지 기다렸다 열어요)
+  const spans = new Set([...DB.values()].map(b => b.span));
+  for (const S of spans) { const target = S.want && (S.open > 0.02 || !S.keys.some(carOnTile)) ? 1 : 0; S.open += Math.sign(target - S.open) * Math.min(Math.abs(target - S.open), dt * 0.45); }
+  for (const [k, B] of DB) {
+    const S = B.span, th = S.open * 1.15;
+    for (const L of B.leaves) { if (L.alongX) L.pv.rotation.z = -L.sd * th; else L.pv.rotation.x = L.sd * th; L.lamp.material.emissiveIntensity = (S.want || S.open > 0.02) ? ((Math.floor(time * 3) + (L.sd > 0 ? 1 : 0)) % 2 ? 2 : 0.2) : 0; }
   }
 }
 
@@ -3761,6 +3895,7 @@ function placeIssue(t, tl) { // null = ok, otherwise reason
   switch (tl.kind) {
     case 'road': case 'rail': case 'hwy':
       if (t.type === 'water') return null;
+      if (t.xing && t.type !== 'road') t.xing = false;   // 예전 저장 파일의 남은 표시 정리
       if (t.type === tl.kind || (t.xing && (tl.kind === 'rail' || tl.kind === 'road'))) return '이미 있어요';
       // 건널목: 도로 위에 철도, 철도 위에 도로를 놓으면 차단기가 있는 건널목이 돼요(다리 위·고속도로 제외)
       if (!t.bridge && ((tl.kind === 'rail' && t.type === 'road') || (tl.kind === 'road' && t.type === 'rail'))) return null;
@@ -3959,7 +4094,7 @@ function applySel(sel) {
     }
     else if (tool.kind === 'deco') { t.deco |= DECO_BITS[tool.deco]; }
     else if (tool.kind === 'tram') { t.deco |= TRAM_BIT; flatDirty = true; }
-    else if (tool.kind === 'bulldoze') { if (t.type === 'wetland' || t.type === 'forestrest') { S.bonus.env -= 1; toast('🐸 자연을 보존하던 곳이 사라졌어요. (환경 -1)', 'warn'); } if (fsize(t.type) > 1) tiles.forEach(x => { if (x.type === 'part' && x.ref === t.k) { x.type = x.bridge ? 'water' : 'grass'; x.bridge = false; x.ref = null; changed.add(x.k); } }); const wasBridge = t.bridge; t.type = wasBridge ? 'water' : 'grass'; t.bridge = false; t.lvl = 0; t.deco = 0; dust(tileX(t.i), tileZ(t.j), tileH(t.i, t.j)); }
+    else if (tool.kind === 'bulldoze') { if (t.type === 'wetland' || t.type === 'forestrest') { S.bonus.env -= 1; toast('🐸 자연을 보존하던 곳이 사라졌어요. (환경 -1)', 'warn'); } if (fsize(t.type) > 1) tiles.forEach(x => { if (x.type === 'part' && x.ref === t.k) { x.type = x.bridge ? 'water' : 'grass'; x.bridge = false; x.ref = null; changed.add(x.k); } }); const wasBridge = t.bridge; t.type = wasBridge ? 'water' : 'grass'; t.bridge = false; t.xing = false; t.lvl = 0; t.deco = 0; dust(tileX(t.i), tileZ(t.j), tileH(t.i, t.j)); }
     changed.add(t.k);
   }
   for (const k of [...changed]) { const t = tiles[k]; for (const [dx, dz] of DIRS) { const n = tileAt(t.i + dx, t.j + dz); if (n && (isDrive(n.type) || n.type === 'rail' || n.type === 'station' || (isZone(n.type) && n.lvl > 0) || FAC[n.type])) changed.add(n.k); } }
@@ -4467,7 +4602,7 @@ function frame() {
     acc += dt * speed;
     if (acc >= DAY_SEC) { acc -= DAY_SEC; dayTick(); }
     const vdt = dt * (speed ? Math.min(speed, 2) : 0);
-    updateCars(vdt); updateTrains(vdt);
+    updateCars(vdt); updateTrains(vdt); updateShips(vdt, tNow);
     smokeAcc += dt * (speed ? 1 : 0.3);
     if (smokeAcc > (GFX.level === 'low' ? 0.35 : 0.12)) { smokeAcc = 0;
       const dirty = 1 - Math.min(0.6, S.bonus.pollution);
@@ -4504,7 +4639,7 @@ loadAssets(p => { $('#loadMsg').textContent = `🧱 Blender 3D 모델 불러오�
   $('#loadMsg').textContent = ''; $('#bNew').disabled = false; previewMap();
   if (/[?&]continue/.test(location.search)) { const s0 = loadSaved(); if (s0) setTimeout(() => startGame(s0), 50); }
 }).catch(err => { $('#loadMsg').textContent = '⚠️ 3D 모델을 불러오지 못했어요. 새로고침해 주세요.'; console.error(err); });
-window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ, trains, tiles };
+window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ, trains, tiles, ships: SHIP, DB, canPlace, placeIssue, applyAgreed: s => { debateAgreed = true; applySel(s); debateAgreed = false; }, unlockAll: () => { S.unlocked = Object.keys(DISTRICTS); } };
 
 // ===================== 정책 · 탐구 · 자문 · 일지 · 주민의 하루 · 교류 =====================
 function showEvent(html, onClose) { openModal(html, onClose); }

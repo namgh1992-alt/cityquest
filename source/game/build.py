@@ -1,6 +1,6 @@
 import pathlib
 src=pathlib.Path('/home/claude/game/src')
-js='\n'.join((src/f).read_text() for f in ['icons_pos.js','data.js','ext_lmanim.js','world.js','game.js','ext_render.js','ext_transit.js','ext_systems.js','ext_village.js','ext_city.js','ui.js','ui2.js','ext_touch.js'])
+js='\n'.join((src/f).read_text() for f in ['icons_pos.js','data.js','ext_lmanim.js','world.js','game.js','ext_render.js','ext_transit.js','ext_ships.js','ext_systems.js','ext_village.js','ext_city.js','ui.js','ui2.js','ext_touch.js'])
 html=(src/'shell.html').read_text().replace('/*__JS__*/',js)
 pathlib.Path('/home/claude/game/game.html').write_text(html)
 import base64, io
