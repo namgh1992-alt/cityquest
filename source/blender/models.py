@@ -1906,6 +1906,7 @@ exec(open('/home/claude/blender/up4.py').read())
 exec(open('/home/claude/blender/sport5.py').read())
 exec(open('/home/claude/blender/cars6.py').read())
 exec(open('/home/claude/blender/heavy7.py').read())
+exec(open('/home/claude/blender/json3.py').read())
 # ---------------- build all ----------------
 if __name__ == '__main__':
     only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []

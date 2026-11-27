@@ -2197,9 +2197,9 @@ function checkQuest() {
 
 // ---------------------------------------------------------------- vehicles (batched)
 // 기본 구성: 일반 세단·SUV 가 가장 많아요(전체의 약 70%)
-const VEH = [['v_sedan', 16], ['v_sedan2', 12], ['v_suv', 17], ['v_hatch', 10], ['v_van', 7], ['v_taxi', 6], ['v_pickup', 5], ['v_lux', 5], ['v_coupe', 4], ['v_bike', 3], ['v_truck', 2], ['v_sport', 1.8], ['v_sport2', 1.8], ['v_sport_o', 1.4]];
+const VEH = [['v_sedan', 16], ['v_sedan2', 12], ['v_suv', 17], ['v_hatch', 10], ['v_van', 7], ['v_taxi', 6], ['v_pickup', 5], ['v_lux', 5], ['v_coupe', 4], ['v_bike', 3], ['v_truck', 2], ['v_sport', 1.8], ['v_sport2', 1.8], ['v_sport_o', 1.4], ['v_xc90', 5], ['v_charger', 2.5], ['v_911c', 2]];
 const cars = [];
-const CAR_LEN = { v_bike: 0.32, v_hatch: 0.56, v_sedan: 0.66, v_sedan2: 0.66, v_lux: 0.74, v_sport: 0.66, v_sport_o: 0.66, v_sport2: 0.66, v_coupe: 0.64, v_taxi: 0.66, v_police: 0.66, v_suv: 0.7, v_pickup: 0.72, v_van: 0.74, v_truck: 1.1, v_mixer: 1.1, v_fire: 1.1, v_tanker: 1.2, v_bus: 1.3, v_container: 1.4, veh_bus: 1.3 };
+const CAR_LEN = { v_bike: 0.32, v_hatch: 0.56, v_sedan: 0.66, v_sedan2: 0.66, v_lux: 0.74, v_sport: 0.66, v_sport_o: 0.66, v_sport2: 0.66, v_coupe: 0.64, v_charger: 0.74, v_xc90: 0.72, v_911c: 0.64, v_taxi: 0.66, v_police: 0.66, v_suv: 0.7, v_pickup: 0.72, v_van: 0.74, v_truck: 1.1, v_mixer: 1.1, v_fire: 1.1, v_tanker: 1.2, v_bus: 1.3, v_container: 1.4, veh_bus: 1.3 };
 const carLen = m => CAR_LEN[m] || 0.7;
 // 차량 간 거리 유지: 격자(2×2) 공간 해시로 앞차를 찾아 멈추거나 감속해요
 const carGrid = new Map();
@@ -2210,6 +2210,14 @@ function buildCarGrid() {
 }
 const SAFE_GAP = 0.24;   // 멈춰 설 때 앞차와 띄우는 안전거리(차 길이의 약 1/3)
 let gapBlocker = null;
+// ---- 교차로 차례 지키기
+const jLock = new Map(); let _jC = null, _jMap = new Map();
+function isJunc(k) {
+  if (_jC !== C) { _jC = C; _jMap = new Map(); for (const [kk, o] of jLock) if (o.dead) jLock.delete(kk); }
+  let v = _jMap.get(k); if (v === undefined) { const t = tiles[k]; v = !!t && t.type === 'road' && roadNeighbors(k).length >= 3; _jMap.set(k, v); }
+  return v;
+}
+const jHolds = (o, k) => !o.dead && (o.to === k || (o.from === k && o.t < 0.55));
 function gapAhead(c, fx, fz) { gapBlocker = null; // 같은 차로에서 앞에 있는 차까지 남은 여유 거리 (없으면 Infinity)
   let best = Infinity; const cx = Math.floor(c.pos.x / 2), cz = Math.floor(c.pos.z / 2);
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const L = carGrid.get((cx + a) + ',' + (cz + b)); if (!L) continue;
@@ -2231,7 +2239,7 @@ function pickVehicle(k) {
   const A = k != null ? areaMix(k) : { ind: 0, rich: 0 };
   const L = VEH.map(([n, w]) => {
     if (A.rich > 0) {   // 5단계 주거·상업 근처: 고급차·스포츠카 비중 ↑
-      if (n === 'v_lux') w *= 1 + A.rich * 16; else if (/^v_(sport|coupe)/.test(n)) w *= 1 + A.rich * 8; else if (n === 'v_sedan2' || n === 'v_suv') w *= 1 + A.rich * 0.6;
+      if (n === 'v_lux') w *= 1 + A.rich * 16; else if (/^v_(sport|coupe|911c)/.test(n)) w *= 1 + A.rich * 8; else if (n === 'v_xc90') w *= 1 + A.rich * 4; else if (n === 'v_sedan2' || n === 'v_suv') w *= 1 + A.rich * 0.6;
       else if (n === 'v_hatch' || n === 'v_pickup' || n === 'v_bike') w *= 1 - A.rich * 0.6;
     }
     return [n, w];
@@ -2269,11 +2277,19 @@ function updateCars(dt) {
   if (!C) return;
   const rush = rushFactor(); const target = Math.min(GFX.level === 'low' ? 80 : GFX.level === 'mid' ? 130 : 170, Math.floor((C.pop / 6 + C.jobs / 14) * rush * (C.modes.car / 0.8) + C.hwyN * 0.6), Math.floor((C.roads * 1.3 + C.hwyN * 0.8) * Math.max(1, rush)));
   if (cars.length < target && Math.random() < 0.2) spawnCar();
-  if (cars.length > target + 2) { const c = cars.pop(); removeModel(c.h); }
+  if (cars.length > target + 2) { const c = cars.pop(); c.dead = true; removeModel(c.h); }
   buildCarGrid();
   for (let q = cars.length - 1; q >= 0; q--) {
     const c = cars[q];
-    if (!isDrive(tiles[c.from].type) || !isDrive(tiles[c.to].type)) { removeModel(c.h); cars.splice(q, 1); continue; }
+    if (!isDrive(tiles[c.from].type) || !isDrive(tiles[c.to].type)) { c.dead = true; removeModel(c.h); cars.splice(q, 1); continue; }
+    // 사거리·삼거리는 한 대씩: 먼저 온 차가 다 빠져나갈 때까지 정지선(칸 경계 앞)에서 기다려요
+    let hold = false;
+    if (c.ghost <= 0 && isJunc(c.to) && c.t > 0.25) {
+      let o = jLock.get(c.to); if (o && o !== c && !jHolds(o, c.to)) { jLock.delete(c.to); o = null; }
+      if (!o) jLock.set(c.to, c);
+      else if (o !== c && c.t >= 0.36) { hold = true; c.jw = (c.jw || 0) + dt; if (c.jw > 7) { c.jw = 0; c.ghost = 0.9; } }
+    }
+    if (!hold) c.jw = 0;
     const tc = C.tmap[c.to] || 0;
     const A = tiles[c.from], Bt = tiles[c.to]; let fx = Bt.i - A.i, fz = Bt.j - A.j; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
     if (c.ghost > 0) { c.ghost -= dt; c.v = Math.min(1, c.v + dt); }
@@ -2283,7 +2299,8 @@ function updateCars(dt) {
         const o = gapBlocker, same = o && (() => { const a = tiles[o.from], b = tiles[o.to]; return (b.i - a.i) * fx + (b.j - a.j) * fz > 0.5; })();
         if (c.wait > (same ? 9 : 1.6)) { c.ghost = same ? 0 : 0.9; c.wait = same ? 6 : 0; } }
       else { c.wait = 0; const want = Math.min(1, g / 0.8); c.v = want < c.v ? want : c.v + (want - c.v) * (1 - Math.exp(-3 * dt)); } }
-    c.t += c.v * dt * c.sp * 1.15 / (1 + tc * 0.9 * rushFactor()) * (tiles[c.to].type === 'hwy' ? (has('highspeed') ? 2.5 : 1.9) : 1);
+    if (hold) { c.v = 0; c.t = Math.min(c.t, 0.38); }
+    else c.t += c.v * dt * c.sp * 1.15 / (1 + tc * 0.9 * rushFactor()) * (tiles[c.to].type === 'hwy' ? (has('highspeed') ? 2.5 : 1.9) : 1);
     if (c.t >= 1) {
       const n1 = roadNeighbors(c.to).filter(k => k !== c.from); const opts = n1.length ? n1 : roadNeighbors(c.to);
       if (!opts.length) { c.t = 1; continue; }
@@ -4359,7 +4376,7 @@ loadAssets(p => { $('#loadMsg').textContent = `🧱 Blender 3D 모델 불러오�
   $('#loadMsg').textContent = ''; $('#bNew').disabled = false; previewMap();
   if (/[?&]continue/.test(location.search)) { const s0 = loadSaved(); if (s0) setTimeout(() => startGame(s0), 50); }
 }).catch(err => { $('#loadMsg').textContent = '⚠️ 3D 모델을 불러오지 못했어요. 새로고침해 주세요.'; console.error(err); });
-window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix };
+window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ };
 
 // ===================== 정책 · 탐구 · 자문 · 일지 · 주민의 하루 · 교류 =====================
 function showEvent(html, onClose) { openModal(html, onClose); }
