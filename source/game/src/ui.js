@@ -896,6 +896,8 @@ function frame() {
   waterU.uT.value = tNow;
   if (shouldDraw()) renderScene();
 }
+// 터치에서는 마우스 툴팁이 안 뜨니, 등급을 누르면 점수표를 보여줘요
+$('#grade').addEventListener('click', () => { if (C) toast('🏅 ' + $('#grade').title.replace(/\n/g, ' · '), ''); });
 // ---------- boot ----------
 applyGfx((location.search.match(/gfx=(high|mid|low)/) || [])[1] || GFX.level, true);
 genTerrain(); updateGround(); updateGridLines(); buildOuter();
