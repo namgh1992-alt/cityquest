@@ -183,7 +183,7 @@ const PROBLEMS = {
     who: '👩 주민 이수진', say: '상가 앞 골목에 차들이 마구 세워져 있어서 지나가기 위험해요.',
     cause: { q: '주차 문제가 생긴 까닭은 무엇일까요?', opts: ['가게와 차는 많아졌는데 주차장이 부족해서', '비가 많이 와서', '학교가 많아서'], explain: '상업지구에 사람이 몰리는데 주차장이 없으면 길에 차를 세우게 돼요.' },
     sols: [
-      { kind: 'build', fac: ['parking'], need: 1, r: 6, label: '공영 주차장 만들기', pros: '불법 주차가 크게 줄어요', cons: '땅과 돈이 필요해요' },
+      { kind: 'build', fac: ['parklot', 'parking'], need: 1, r: 6, label: '공영 주차장·주차 타워 만들기', pros: '불법 주차가 크게 줄어요', cons: '땅과 돈이 필요해요' },
       { kind: 'policy', cost: 120, label: '요일별 주차장 함께 쓰기(학교·교회 주차장 개방)', pros: '돈이 적게 들어요', cons: '쓸 수 있는 시간이 정해져 있어요', eff: { traffic: 4 } },
       { kind: 'build', fac: ['bus', 'subway', 'bike'], need: 1, r: 7, label: '버스·지하철·자전거로 차 줄이기', pros: '자동차 자체가 줄어요', cons: '버스를 안 타는 사람도 있어요' },
     ],

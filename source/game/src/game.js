@@ -190,7 +190,7 @@ function rebuildTile(k, anim = true) {
     if (Fz.slope) { const gg = Math.hypot(g.gx, g.gz); y = g.yc; if (gg > 0.01) { ry = Math.atan2(-g.gx, -g.gz); a = Math.atan(gg); } }
     const m4 = new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(a, ry, 0, 'YXZ')), new THREE.Vector3(sc[0] * (anim ? 0.01 : 1), sc[1] * (anim ? 0.01 : 1), sc[0] * (anim ? 0.01 : 1)));
     t.ry = ry; t.y = y; t.h = addModel(name, m4); t.big = { cx, cz, a, sc }; applyTint(t);
-    if (t.type === 'port_ferry' || t.type === 'port_cargo') t.berth = { x: cx + Math.sin(ry) * 1.02, z: cz + Math.cos(ry) * 1.02, yaw: ry };   // 정박 자리(운항하는 배가 여기에 대요)
+    if (t.type === 'port_ferry' || t.type === 'port_cargo') { const o = t.type === 'port_cargo' ? 0.85 : 1.02; t.berth = { x: cx + Math.sin(ry) * o, z: cz + Math.cos(ry) * o, yaw: ry }; }   // 정박 자리(운항하는 배가 여기에 대요)
     attachLmAnim(t, new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(a, ry, 0, 'YXZ')), new THREE.Vector3(sc[0], sc[1], sc[0])));
     if (anim) anims.push({ t, d: 0.7, a: 0 });
     if (['pub', 'transit', 'landmark', 'leisure'].includes(Fz.cat)) { const sp = iconSprite(t.type); sp.position.set(cx, y + MODEL[name].top * sc[1] + 0.9, cz); scene.add(sp); t.icon = sp; }
@@ -328,9 +328,9 @@ function xingKit(t) {   // 건널목: 도로 위 레일 + 노란·검정 경계
   for (const o of [-0.5, 0.5]) for (let q = 0; q < 8; q++) k.box(horiz ? 0.22 : 0.1, 0.012, horiz ? 0.1 : 0.22, q % 2 ? MAT.white : MAT.rail, horiz ? -0.88 + q * 0.25 : o, 0.07, horiz ? o : -0.88 + q * 0.25);
   t.xingHoriz = horiz; return k;
 }
-function railKit(t) {
+function railKit(t, deckOnly) {
   const k = new Kit(), mask = nb(t, 'rail'), bridge = t.bridge; const y0 = bridge ? 0.2 : 0.04;
-  if (bridge) { k.box(2, 0.12, 1.0, MAT.concrete, 0, 0.1, 0); k.cyl(0.16, 0.22, 0.8, MAT.concrete, 0, -0.75, 0, 10); }
+  if (bridge) { const hz = mask[1] || mask[3] || !(mask[0] || mask[2]); k.box(hz ? 2 : 1.0, 0.12, hz ? 1.0 : 2, MAT.concrete, 0, 0.1, 0); if (!deckOnly) k.cyl(0.16, 0.22, 0.8, MAT.concrete, 0, -0.75, 0, 10); }
   let dirs = [0, 1, 2, 3].filter(d => mask[d]); if (!dirs.length) dirs = [1, 3];
   if (dirs.length === 1) dirs.push((dirs[0] + 2) % 4);
   for (const d of dirs) {
@@ -360,6 +360,7 @@ function rebuildFlat() {
     if (t.type === 'road' && t.bridge) { const pk = new Kit(); for (const sd of [-1, 1]) pk.cyl(0.16, 0.22, 0.95, MAT.concrete, sd * 0.95, -0.8, sd * 0.95, 10); all.take(pk, ox, oz, null); continue; }   // 도개교: 상판은 따로(ext_ships)
     if (t.type === 'road') { all.take(roadKit(t), ox, oz, t.bridge ? null : roadY); if (t.xing) all.take(xingKit(t), ox, oz, roadY); }
     else if (t.type === 'hwy') all.take(hwyKit(t), ox, oz, t.bridge ? null : roadY);
+    else if (t.type === 'rail' && t.bridge) { const pk = new Kit(); pk.cyl(0.16, 0.22, 0.8, MAT.concrete, 0, -0.75, 0, 10); all.take(pk, ox, oz, null); }   // 철도 도개교: 상판은 따로(ext_ships)
     else if (t.type === 'rail') all.take(railKit(t), ox, oz, t.bridge ? null : roadY);
     else if (isZone(t.type) && t.lvl === 0) all.take(zoneKit(t), ox, oz, () => tileH(t.i, t.j));
   }
@@ -762,9 +763,18 @@ const SAFE_GAP = 0.24;   // 멈춰 설 때 앞차와 띄우는 안전거리(차 
 let gapBlocker = null;
 // ---- 건널목: 기차가 가까이 오면 '닫힘'
 let _xbT = -1, XBUSY = new Set();
+const tileOfXZ = (x, z) => tileAt(Math.floor(x / T + N / 2), Math.floor(z / T + N / 2));
+// 기차가 덮고 있는 칸들(모든 객차 위치) + 기관차 앞 2칸
+function trainTiles(tr, ahead = 2) {
+  const out = new Set(); (tr.pts || []).forEach(p => { const t = tileOfXZ(p.x, p.z); if (t) out.add(t.k); });
+  out.add(tr.from); if (ahead > 0 || tr.t >= 0.4) out.add(tr.to);   // 정지선(0.38)에 멈춰 선 기차는 다음 칸을 차지하지 않아요
+  let a = tr.from, b = tr.to;
+  for (let s = 0; s < ahead; s++) { const n = roadNeighbors(b, 'rail').filter(k => k !== a); if (n.length !== 1) break; a = b; b = n[0]; out.add(b); }
+  return out;
+}
 function xingBusy(k) {
   const now = performance.now(); if (now - _xbT > 120) { _xbT = now; XBUSY = new Set();
-    for (const tr of trains) for (const t of [tiles[tr.from], tiles[tr.to]]) for (const [dx, dz] of [[0, 0], ...DIRS, [2, 0], [-2, 0], [0, 2], [0, -2]]) { const n = tileAt(t.i + dx, t.j + dz); if (n && n.xing) XBUSY.add(n.k); } }
+    for (const tr of trains) for (const k of trainTiles(tr, 2)) if (tiles[k] && tiles[k].xing) XBUSY.add(k); }   // 기차 맨 앞 2칸 전부터 마지막 객차가 빠져나갈 때까지
   return XBUSY.has(k);
 }
 // ---- 교차로 차례 지키기
@@ -817,6 +827,8 @@ const isRailT = t => !!t && (t.type === 'rail' || (t.xing && t.type === 'road'))
 function spawnCar() {
   const hw = Math.random() < 0.35 ? tiles.filter(t => t.type === 'hwy') : []; const roadsL = hw.length ? hw : tiles.filter(t => isDrive(t.type)); if (!roadsL.length) return;
   const from = roadsL[(Math.random() * roadsL.length) | 0].k; const nbs = roadNeighbors(from); if (!nbs.length) return;
+  if (typeof drawBusy === 'function' && (isDrawB(tiles[from]) && drawBusy(from) || nbs.some(k => isDrawB(tiles[k]) && drawBusy(k)))) return;
+  if (tiles[from].xing && xingBusy(from) || nbs.some(k => tiles[k].xing && xingBusy(k))) return;   // 도개교가 열리는 중엔 다리 위·앞에 차를 만들지 않아요
   const model = tiles[from].type === 'hwy' && Math.random() < 0.18 ? pick(Math.random, ['v_truck', 'v_container', 'v_tanker', 'v_bus']) : pickVehicle(from); const big = ['v_truck', 'v_tanker', 'v_container', 'v_mixer', 'v_fire', 'v_bus'].includes(model);
   const c = { fast: Math.random() < 0.5, model, from, to: nbs[(Math.random() * nbs.length) | 0], t: Math.random(), yaw: 0, sp: (big ? 0.7 : 0.95) + Math.random() * 0.45, pos: new V3() };
   c.pos.copy(carTarget(c)); c.yaw = carYaw(c); c.len = carLen(model); c.v = 1; c.wait = 0; c.ghost = 0;
@@ -834,8 +846,9 @@ function carYaw(c) { const a = tiles[c.from], b = tiles[c.to]; return Math.atan2
 function updateCars(dt) {
   if (!C) return;
   const rush = rushFactor(); const target = Math.min(GFX.level === 'low' ? 80 : GFX.level === 'mid' ? 130 : 170, Math.floor((C.pop / 6 + C.jobs / 14) * rush * (C.modes.car / 0.8) + C.hwyN * 0.6), Math.floor((C.roads * 1.3 + C.hwyN * 0.8) * Math.max(1, rush)));
-  if (cars.length < target && Math.random() < 0.2) spawnCar();
-  if (cars.length > target + 2) { const c = cars.pop(); c.dead = true; removeModel(c.h); }
+  const tgt = Math.max(target, window.__carMin || 0);   // (테스트용 최소 차량 수)
+  if (cars.length < tgt && Math.random() < 0.2) spawnCar();
+  if (cars.length > tgt + 2) { const c = cars.pop(); c.dead = true; removeModel(c.h); }
   buildCarGrid();
   for (let q = cars.length - 1; q >= 0; q--) {
     const c = cars[q];
@@ -847,8 +860,13 @@ function updateCars(dt) {
       if (!o) jLock.set(c.to, c);
       else if (o !== c && c.t >= 0.36) { hold = true; c.jw = (c.jw || 0) + dt; if (c.jw > 7) { c.jw = 0; c.ghost = 0.9; } }
     }
-    if (!hold && isDrawB(tiles[c.to]) && drawBusy(c.to, c.from) && c.t > 0.15 && c.t < 0.38) hold = true;   // 도개교가 열리면 다리 앞에서 대기
-    if (!hold && tiles[c.to].xing && xingBusy(c.to) && c.t > 0.15 && c.t < 0.38) hold = true;   // 차단기 내려가면 건널목 앞에서 대기
+    let stopT = 0.38;
+    if (!hold && isDrawB(tiles[c.to]) && drawBusy(c.to, c.from)) {   // 도개교가 올라가거나(열림 요청) 올라가 있으면 다리 앞에서 멈춰요
+      if (c.t < 0.38) hold = true;                                    // 정지선 앞이면 정지선에서
+      else if (drawOpen(c.to) && c.t < 0.5) { hold = true; stopT = c.t; }   // 이미 움직이기 시작했으면 다리 칸에 들어가기 전 그 자리에서 즉시 정지
+    }
+    if (!hold && tiles[c.to].xing && !tiles[c.from].xing && xingBusy(c.to)) {   // 기차가 오면 차단기가 내려가고 차는 건널목 앞에서 멈춰요
+      if (c.t < 0.38) hold = true; else if (c.t < 0.5) { hold = true; stopT = c.t; } }
     if (!hold) c.jw = 0;
     const tc = C.tmap[c.to] || 0;
     const A = tiles[c.from], Bt = tiles[c.to]; let fx = Bt.i - A.i, fz = Bt.j - A.j; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
@@ -859,7 +877,7 @@ function updateCars(dt) {
         const o = gapBlocker, same = o && (() => { const a = tiles[o.from], b = tiles[o.to]; return (b.i - a.i) * fx + (b.j - a.j) * fz > 0.5; })();
         if (c.wait > (same ? 9 : 1.6)) { c.ghost = same ? 0 : 0.9; c.wait = same ? 6 : 0; } }
       else { c.wait = 0; const want = Math.min(1, g / 0.8); c.v = want < c.v ? want : c.v + (want - c.v) * (1 - Math.exp(-3 * dt)); } }
-    if (hold) { c.v = 0; c.t = Math.min(c.t, 0.38); }
+    if (hold) { c.v = 0; c.ghost = 0; c.t = Math.min(c.t, stopT); }
     else c.t += c.v * dt * c.sp * 1.15 / (1 + tc * 0.9 * rushFactor()) * (tiles[c.to].type === 'hwy' ? (has('highspeed') ? 2.5 : 1.9) : 1);
     if (c.t >= 1) {
       const n1 = roadNeighbors(c.to).filter(k => k !== c.from); const opts = n1.length ? n1 : roadNeighbors(c.to);
@@ -918,6 +936,12 @@ function updateTrains(dt) {
       const want = stopAhead ? Math.max(0.12, Math.min(1, (1 - tr.t) * 1.8)) : 1;
       tr.v = want < tr.v ? want : Math.min(want, tr.v + dt * 0.6);
     }
+    // 도개교가 올라가려 하거나 올라가 있으면 다리 앞에서 멈춰요(이미 다리 위면 그대로 건너가요)
+    tr.bridgeHold = false;
+    if (typeof drawBusy === 'function' && isDrawB(tiles[tr.to]) && drawBusy(tr.to, tr.from)) {
+      if (tr.t < 0.4) { tr.bridgeHold = true; tr.v = Math.min(tr.v, Math.max(0, (0.38 - tr.t) * 2.2)); if (tr.t >= 0.37) tr.v = 0; }
+      else if (drawOpen(tr.to) && tr.t < 0.5) { tr.bridgeHold = true; tr.v = 0; }
+    }
     tr.t += dt * tr.sp * tr.v;
     if (tr.t >= 1 && STOPS.has(tr.to) && (tr.lastStop !== tr.to || tr.dist - (tr.stopD || 0) > 3)) {
       tr.t = 1; tr.lastStop = tr.to; tr.stopD = tr.dist; tr.dwell = 3.2; tr.v = 0; trainSign(tr, tiles[STOPS.get(tr.to)]);
@@ -934,7 +958,7 @@ function updateTrains(dt) {
       if (!a) { setModelMatrix(h, placeMatrix(0, -50, 0)); return; }
       const f = (want - a.d) / Math.max(0.0001, b.d - a.d); const pos = a.p.clone().lerp(b.p, f);
       const back = Math.max(0, tr.trail.indexOf(a) - 8); const dir = b.p.clone().sub(tr.trail[back].p);
-      setModelMatrix(h, placeMatrix(pos.x, pos.y, pos.z, Math.atan2(-dir.z, dir.x)));
+      setModelMatrix(h, placeMatrix(pos.x, pos.y, pos.z, Math.atan2(-dir.z, dir.x))); (tr.pts ||= [])[ci] = pos;
     });
   }
 }

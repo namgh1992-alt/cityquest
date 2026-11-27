@@ -4,7 +4,7 @@
 //  물길 위 도로 다리는 도개교가 되어 배가 오면 들어 올려지고, 차들은 다리 앞에서 기다려요.
 // =====================================================================================
 const isWaterT = t => !!t && (t.type === 'water' || !!t.bridge);
-const isDrawB = t => !!t && t.bridge && t.type === 'road';
+const isDrawB = t => !!t && t.bridge && (t.type === 'road' || t.type === 'rail');   // 물길 위 도로·철도 다리 = 도개교
 const SHIP = { C: null, ports: [], list: [], net: null };
 function portDock(t) {
   const fp = footprint(t.i, t.j, 2).filter(Boolean), wet = fp.filter(x => x.bridge), keys = new Set(fp.map(x => x.k));
@@ -40,8 +40,8 @@ function refreshShipNet() {
 }
 function newShip(p, q) {
   // 여객선 터미널 = 항구에 만들어 둔 3D 유람선(ship_cruise), 화물 항구 = 화물선/유조선
-  const model = p.kind === 'port_ferry' ? (MODEL.ship_cruise ? 'ship_cruise' : 'ship_ferry_mv') : (p.k % 2 ? 'ship_tanker_mv' : 'ship_cargo_mv');
-  const s = { port: p, home: p, model, h: addModel(model, placeMatrix(0, -50, 0)), pos: new V3(), yaw: 0, path: null, seg: 0, u: 0, state: 'dock', wait: 2 + Math.random() * 2, sp: model === 'ship_cruise' ? 0.85 : 0.75, sc: model === 'ship_cruise' ? 0.85 : 0.8, v: 0 };
+  const model = p.kind === 'port_ferry' ? (MODEL.ship_cruise ? 'ship_cruise' : 'ship_ferry_mv') : (MODEL.ship_cargo_port ? 'ship_cargo_port' : 'ship_cargo_mv');   // 항구에 정박해 있던 바로 그 배
+  const s = { port: p, home: p, model, h: addModel(model, placeMatrix(0, -50, 0)), pos: new V3(), yaw: 0, path: null, seg: 0, u: 0, state: 'dock', wait: 2 + Math.random() * 2, sp: model === 'ship_cruise' ? 0.85 : 0.75, sc: /_mv$/.test(model) ? 0.8 : 1.0, v: 0 };
   const b = berthOf(p); s.pos.set(b.x, 0, b.z); if (b.yaw != null) s.yaw = b.yaw;
   return s;
 }
@@ -68,7 +68,7 @@ function planTrip(s) {
     const e = p.edges[(Math.random() * p.edges.length) | 0]; route = shipPoints(pathTo(p.B, e).reverse(), true, false); s.dest = { kind: 'dock', k: p.dock };
   } else {                   // 항구 → (여객선은 이어진 다른 항구로 자주) / 맵 밖 / 가장 먼 물
     const free = p.links.filter(o => !berthBusy(o, s));
-    const toPort = free.length && (s.model !== 'ship_cargo_mv' && s.model !== 'ship_tanker_mv' ? Math.random() < 0.6 : Math.random() < 0.2);
+    const toPort = free.length && (!/cargo|tanker/.test(s.model) ? Math.random() < 0.6 : Math.random() < 0.2);
     if (toPort) { const o = free[(Math.random() * free.length) | 0]; route = shipPoints(pathTo(p.B, o.dock), false, false); s.dest = { kind: 'port', port: o }; }
     else if (p.edges.length) { const e = p.edges[(Math.random() * p.edges.length) | 0]; route = shipPoints(pathTo(p.B, e), false, true); s.dest = { kind: 'out' }; }
     else { route = shipPoints(pathTo(p.B, p.far), false, false); s.dest = { kind: 'turn' }; }
@@ -81,11 +81,11 @@ const DB = new Map();   // k -> { g, leaves, open, want }
 function buildDrawbridges() {
   for (const [k, b] of DB) { scene.remove(b.g); DB.delete(k); }
   for (const t of tiles) if (isDrawB(t)) {
-    const m = nb(t, DRIVE), alongX = m[1] || m[3] || !(m[0] || m[2]);
+    const rail = t.type === 'rail', m = nb(t, rail ? 'rail' : DRIVE), alongX = m[1] || m[3] || !(m[0] || m[2]);
     const g = new THREE.Group(); g.position.set(tileX(t.i), 0, tileZ(t.j)); const leaves = [];
     for (const sd of [-1, 1]) {
       const pv = new THREE.Group(); if (alongX) pv.position.x = sd; else pv.position.z = sd;
-      const deck = roadKit(t, true).build(false);
+      const deck = (rail ? railKit(t, true) : roadKit(t, true)).build(false);
       if (alongX) { deck.scale.x = 0.5; deck.position.x = -sd * 0.5; } else { deck.scale.z = 0.5; deck.position.z = -sd * 0.5; }
       pv.add(deck); g.add(pv); leaves.push({ pv, sd, alongX });
       // 다리 끝 신호등(빨강)
@@ -102,7 +102,10 @@ function buildDrawbridges() {
     const S = { keys: span, want: false, open: 0 }; for (const a of span) DB.get(a).span = S; }
 }
 function drawBusy(k, fromK) { const b = DB.get(k); if (!b) return false; if (fromK != null && b.span.keys.includes(fromK)) return false; return b.span.want || b.span.open > 0.02; }
-function carOnTile(k) { const t = tiles[k], x = tileX(t.i), z = tileZ(t.j); return cars.some(c => Math.abs(c.pos.x - x) < 1.05 && Math.abs(c.pos.z - z) < 1.05); }
+function drawOpen(k) { const b = DB.get(k); return !!b && b.span.open > 0.005; }
+function carOnTile(k) { const t = tiles[k], x = tileX(t.i), z = tileZ(t.j); return cars.some(c => Math.abs(c.pos.x - x) < 1.05 && Math.abs(c.pos.z - z) < 1.05) || trainOnSpan(k); }
+// 기차가 다리 위에 있거나(객차 포함) 이미 다리로 들어오는 중이면 열지 않아요
+function trainOnSpan(k) { return trains.some(tr => tr.pts && (trainTiles(tr, 0).has(k) || (tr.to === k && tr.t >= 0.4))); }
 function updateShips(dt, time) {
   if (!C || !tiles.length) return;
   refreshShipNet();

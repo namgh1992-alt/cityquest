@@ -518,7 +518,9 @@ function openProblem(pid) {
     else {
       const what = solWhat(s);
       const cnt = buildCount(p);
-      body += `<div class="fb mid">🏗️ ${s.r < 90 ? '지도에 표시된 <b style="color:#17a34a">초록 원</b> 안에' : '도시 어디든'} <b>${what}</b>을(를) <b>${s.need}개</b> 설치하세요. (현재 ${cnt}/${s.need})</div>
+      const sim = solSimilar(s);
+      body += `<div class="fb mid">🏗️ ${s.r < 90 ? '지도에 표시된 <b style="color:#17a34a">초록 원</b> 안에' : '도시 어디든'} <b>${what}</b>을(를) <b>${s.need}개</b> 설치하세요. (현재 ${cnt}/${s.need})</div>`
+        + (sim.length ? `<div class="fb" style="font-size:13px">🤝 같은 역할을 하는 시설도 인정돼요: ${sim.map(f => FAC[f].icon + ' ' + FAC[f].name).join(', ')}${s.r < 90 ? '<br>💰 더 비싼 시설일수록 초록 원보다 더 먼 곳(최대 2배)에 지어도 인정돼요.' : ''}</div>` : '') + `
         <div class="mrow"><button class="btn green" data-act="go">🏗️ 설치하러 가기</button></div>`;
     }
   }
@@ -537,11 +539,27 @@ function openProblem(pid) {
   };
 }
 function applyEff(eff = {}) { for (const [k, v] of Object.entries(eff)) { if (k === 'money') S.money += v; else S.bonus[k] = (S.bonus[k] || 0) + v; } }
+// 민원 해결 인정: 지정 시설 + 같은 역할(cov가 겹치는) 비슷한 시설도 인정. 비쌀수록 더 먼 곳까지 인정(최대 2배)
+function solCovs(s) { const c = new Set(); (s.fac || []).forEach(f => { const v = FAC[f] && FAC[f].cov; if (v && v.length) c.add(v[0]); }); return c; }   // 지정 시설들의 주 역할
+function solBaseCost(s) { return Math.min(...(s.fac || []).map(f => (FAC[f] && FAC[f].cost) || 1)); }
+function solAccepts(s, type) {
+  if (!s.fac || !FAC[type]) return false;
+  if (s.fac.includes(type)) return true;
+  const cv = solCovs(s), mine = FAC[type].cov || []; return mine.length > 0 && cv.has(mine[0]);   // 주 역할이 같은 시설만 인정
+}
+function solReach(s, type) {   // 이 시설로 인정되는 거리(칸)
+  if (s.r >= 90) return 999;
+  const k = Math.sqrt(Math.max(1, (FAC[type].cost || 1) / solBaseCost(s)));
+  return s.r * Math.min(2, k);
+}
+function solSimilar(s) { if (!s.fac) return []; return Object.keys(FAC).filter(f => !s.fac.includes(f) && solAccepts(s, f) && !FAC[f].unique); }
 function buildCount(p) {
   const s = PROBLEMS[p.type].sols[p.sol], t0 = tiles[p.loc]; let n = 0;
   for (const t of tiles) {
-    if (Math.hypot(t.i - t0.i, t.j - t0.j) > s.r) continue;
-    if (s.fac && s.fac.includes(t.type)) n++;
+    const dist = Math.hypot(t.i - t0.i, t.j - t0.j);
+    if (s.fac) { if (solAccepts(s, t.type) && dist <= solReach(s, t.type)) n++; continue; }
+    if (dist > s.r) continue;
+    if (false) n++;
     else if (s.zone && s.zone.includes(t.type)) n++;
     else if (s.deco && t.type === 'road') s.deco.forEach(d => { if (t.deco & DECO_BITS[d]) n++; });
   }
@@ -911,4 +929,4 @@ loadAssets(p => { $('#loadMsg').textContent = `🧱 Blender 3D 모델 불러오�
   $('#loadMsg').textContent = ''; $('#bNew').disabled = false; previewMap();
   if (/[?&]continue/.test(location.search)) { const s0 = loadSaved(); if (s0) setTimeout(() => startGame(s0), 50); }
 }).catch(err => { $('#loadMsg').textContent = '⚠️ 3D 모델을 불러오지 못했어요. 새로고침해 주세요.'; console.error(err); });
-window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ, trains, tiles, ships: SHIP, DB, canPlace, placeIssue, applyAgreed: s => { debateAgreed = true; applySel(s); debateAgreed = false; }, unlockAll: () => { S.unlocked = Object.keys(DISTRICTS); } };
+window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ, trains, tiles, ships: SHIP, DB, canPlace, placeIssue, applyAgreed: s => { debateAgreed = true; applySel(s); debateAgreed = false; }, unlockAll: () => { S.unlocked = Object.keys(DISTRICTS); }, buildCount, solReach, solAccepts, solSimilar, prepBuild, PROBLEMS, FAC };

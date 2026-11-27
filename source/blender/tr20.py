@@ -120,7 +120,7 @@ def tr_cargo(m):
     quay(m, 'Asphalt')
     s = min(1.94 / 15.5, 1.96 / 19.5)                         # JSON z -12.5..7 (땅) → 게임 -1.98..0
     tr_emit(m, 'cargo_port', s, off=(0, 0, 7.0), drop=lambda n: n in ('water edge', 'quay'))
-    container_ship(m, 0.0, 0.85, 3.5, 0.66)
+    # 화물선은 독립 모델(ship_cargo_port)로 분리: 운항하는 배가 이 자리에 정박/출항해요
     cols = ['Container', 'CraneBlue', 'Green', 'Orange', 'Red_Accent', 'Yellow', 'Teal_Panel']; rr = random.Random(5)
     for (x, z) in [(1.2, -1.75), (-0.2, -1.85)]:
         m.box(0.16, 0.16, 0.2, x + 0.3, 0.06, z, 'Red_Accent'); m.box(0.5, 0.15, 0.2, x - 0.05, 0.1, z, rr.choice(cols)); m.box(0.6, 0.03, 0.18, x, 0.07, z, 'MetalDark')
@@ -128,6 +128,9 @@ def tr_cargo(m):
 def tr_station(m):
     s = _fit('train_station', 0.97); m.box(1.96, 0.06, 1.96, 0, 0, 0, 'Paving')
     tr_emit(m, 'train_station', s); x_station(_S(m, s), m, s); rotate_model(m, 1)   # 열차홀(뒤쪽)이 +x 철로를 향하게
+
+def ship_cargo_port(m): container_ship(m, 0.0, 0.0, 3.5, 0.66)
+HERO.add('ship_cargo_port'); model('ship_cargo_port')(ship_cargo_port)
 
 TRMAP = [('bus', tr_simple('bus_stop', 1, 'Paving', x_bus)), ('busterm', tr_simple('bus_terminal', 2, 'Asphalt', x_busterm)), ('subway', tr_simple('subway', 1, 'Paving', x_subway)),
          ('station', tr_station), ('bike', tr_simple('bike_share', 1, 'Paving', x_bike)), ('bikepark', tr_simple('bike_storage', 1, 'Paving', x_bikepark)),
