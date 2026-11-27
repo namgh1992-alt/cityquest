@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>시티 퀘스트: 우리 동네 시장님 – 시작하기</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1d2742;--sub:#5b6683;--line:#e3e8f2;--bg:#f6f8fc;--coral:#ff6f4f;--blue:#3a78f2;--green:#2fb36b;--yellow:#f5b623}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;font-family:'Noto Sans KR',system-ui,sans-serif;color:var(--ink)}
+body{background:linear-gradient(180deg,#8fd0ff 0%,#c6e8ff 55%,#e9f6ff 100%);min-height:100vh;display:flex;flex-direction:column;align-items:center;overflow-x:hidden}
+.jua{font-family:'Jua',sans-serif;font-weight:400}
+button{font-family:inherit;cursor:pointer;border:none}
+.sky{position:fixed;inset:auto 0 0 0;height:46vh;pointer-events:none;z-index:0}
+.cloud{position:fixed;background:#fff;border-radius:999px;opacity:.85;filter:blur(.3px);z-index:0;animation:drift linear infinite}
+.cloud::before,.cloud::after{content:'';position:absolute;background:#fff;border-radius:50%}
+.cloud::before{width:55%;height:150%;left:15%;top:-60%}.cloud::after{width:40%;height:120%;right:12%;top:-40%}
+@keyframes drift{from{transform:translateX(-30vw)}to{transform:translateX(130vw)}}
+.brandbar{position:relative;z-index:2;width:min(1080px,100%);display:flex;align-items:center;gap:10px;padding:16px 20px 0}
+.brandbar img{width:38px;height:38px;object-fit:contain}
+.brandbar b{font-size:14px;color:#21456e}.brandbar span{width:1px;height:16px;background:#7aa3cc}
+.wrap{position:relative;z-index:2;width:min(1080px,100%);padding:18px 20px 30px;display:grid;grid-template-columns:1.1fr .9fr;gap:22px;align-items:start}
+.hero h1{font-size:52px;margin:6px 0 6px;color:#16315a;letter-spacing:-1px;text-shadow:0 3px 0 rgba(255,255,255,.7)}
+.hero .sub{font-size:17px;color:#2b4a72;margin:0 0 16px;line-height:1.6}
+.pill{display:inline-block;background:#fff;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:700;color:#2b4a72;margin:0 6px 6px 0;box-shadow:0 2px 8px rgba(40,80,140,.12)}
+.feat{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.feat div{background:rgba(255,255,255,.82);border-radius:16px;padding:12px 14px;font-size:14px;line-height:1.5;box-shadow:0 4px 14px rgba(40,80,140,.1)}
+.feat b{display:block;font-size:15px;margin-bottom:2px}
+.card{background:#fff;border-radius:24px;padding:24px 24px 18px;box-shadow:0 18px 50px rgba(30,70,130,.22)}
+.card h2{margin:0 0 4px;font-size:24px}
+.card p.s{margin:0 0 16px;color:var(--sub);font-size:14px}
+label{display:block;font-size:14px;font-weight:700;margin:12px 0 6px}
+input,select{width:100%;font:inherit;font-size:16px;padding:12px 14px;border:2px solid var(--line);border-radius:14px;outline:none;background:#fff}
+input:focus,select:focus{border-color:var(--blue)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.hint{font-size:12.5px;color:var(--sub);margin:6px 2px 0;line-height:1.5}
+.agree{display:flex;gap:8px;align-items:flex-start;margin:14px 0 4px;font-size:14px;line-height:1.5}
+.agree input{width:20px;height:20px;margin-top:2px;flex:none}
+.go{width:100%;margin-top:12px;background:var(--coral);color:#fff;font-size:19px;font-weight:900;padding:15px;border-radius:16px;box-shadow:0 6px 0 #d4502f;transition:transform .08s}
+.go:active{transform:translateY(3px);box-shadow:0 3px 0 #d4502f}
+.go2{width:100%;margin-top:10px;background:var(--blue);color:#fff;font-size:17px;font-weight:900;padding:13px;border-radius:16px;box-shadow:0 5px 0 #2a5cc4}
+.go2:disabled{background:#c9cfdb;box-shadow:0 5px 0 #aab1c0;cursor:not-allowed}.go2 small{font-weight:500;font-size:12.5px;opacity:.9}
+.wipe{width:100%;margin-top:10px;background:none;color:#8a93a8;font-size:13.5px;font-weight:700;padding:8px;border-radius:12px}.wipe:hover{background:#fff1f0;color:#d6453d}
+.go:disabled{background:#c9cfdb;box-shadow:0 6px 0 #aab1c0;cursor:not-allowed}
+.links{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
+.lk{background:var(--bg);color:#2b4a72;font-size:13px;font-weight:700;padding:8px 12px;border-radius:12px}
+.lk:hover{background:#e8f0ff}
+.err{color:#d6453d;font-size:13px;margin:6px 2px 0;min-height:18px}
+.welcome{display:none;background:#eef7ff;border-radius:16px;padding:14px;margin-bottom:8px;font-size:15px}
+footer{position:relative;z-index:2;width:min(1080px,100%);padding:6px 20px 26px;text-align:center}
+.copy{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.85);border-radius:999px;padding:6px 14px 6px 8px;box-shadow:0 3px 10px rgba(30,70,130,.12)}
+.copy img{width:24px;height:24px;object-fit:contain}
+.copy b{font-size:12.5px;color:#21456e}
+.copy small{font-size:12px;color:var(--sub);line-height:1.6;max-width:520px}
+#mBg{position:fixed;inset:0;background:rgba(20,28,52,.5);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+#m{background:#fff;border-radius:22px;width:min(680px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:24px 26px;position:relative;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+#m h2{margin:0 0 10px;font-size:22px}#m h4{margin:16px 0 6px;font-size:16px;color:#21456e}#m p,#m li{font-size:14.5px;line-height:1.7}
+#m table{width:100%;border-collapse:collapse;font-size:13.5px;margin:6px 0}#m th,#m td{border:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}#m th{background:var(--bg);width:28%}
+#mX{position:absolute;top:14px;right:14px;width:36px;height:36px;border-radius:50%;background:var(--bg);font-size:18px}
+.ok{background:var(--blue);color:#fff;font-weight:700;padding:11px 22px;border-radius:14px;font-size:15px;margin-top:12px}
+/* ── 소개 먼저 → 시작하기 누르면 오른쪽 접속창 ── */
+.sky{height:24vh}
+body:not(.in) .hero{display:grid;grid-template-columns:1fr;gap:16px 18px;grid-template-areas:"pills" "h1" "sub" "shot" "feat" "steps" "cta";align-items:center;max-width:900px;margin:0 auto}
+body:not(.in) .hero .pills{grid-area:pills}body:not(.in) .hero h1{grid-area:h1;margin:0}body:not(.in) .hero .sub{grid-area:sub;margin:0 auto}
+body:not(.in) .shot{grid-area:shot;margin:0 auto;max-width:720px}body:not(.in) .feat{grid-area:feat;margin:0;grid-template-columns:repeat(3,1fr)}
+body:not(.in) .steps{grid-area:steps;margin:4px 0 0}body:not(.in) .cta{grid-area:cta;margin:6px auto 0}
+body:not(.in) .feat div{padding:10px 12px;font-size:13px}
+.wrap{grid-template-columns:1fr;max-width:1080px}
+.hero{text-align:center}
+.hero .sub{margin-left:auto;margin-right:auto;max-width:720px}
+.feat{grid-template-columns:repeat(3,1fr);text-align:left}
+.shot{position:relative;margin:18px auto 6px;border-radius:20px;overflow:hidden;box-shadow:0 18px 44px rgba(30,70,130,.28);border:5px solid #fff;background:#cfe7c6}
+.shot img{display:block;width:100%;height:auto}
+.shot span{position:absolute;left:12px;top:12px;background:rgba(17,21,28,.78);color:#fff;font-size:12.5px;font-weight:700;padding:5px 10px;border-radius:999px}
+.steps{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;margin:16px 0 4px}
+.steps b{background:#fff;border-radius:12px;padding:7px 11px;font-size:13.5px;color:#21456e;box-shadow:0 3px 10px rgba(40,80,140,.1)}
+.steps i{font-style:normal;color:#5f86b3;font-weight:900}
+.steps small{display:block;width:100%;font-size:12.5px;color:#3f5f86;margin-bottom:2px}
+.cta{margin:20px auto 4px;display:inline-flex;flex-direction:column;align-items:center;gap:6px}
+.start{background:var(--coral);color:#fff;font-size:22px;font-weight:900;padding:16px 46px;border-radius:18px;box-shadow:0 7px 0 #d4502f,0 14px 30px rgba(212,80,47,.35);transition:transform .08s;animation:pulse 2.4s ease-in-out infinite}
+.start:active{transform:translateY(3px);box-shadow:0 4px 0 #d4502f}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+.cta small{font-size:13px;color:#2b4a72}
+.card{display:none}
+body.in .wrap{grid-template-columns:1fr;max-width:480px}body.in .hero{display:none!important}
+body.in .hero{text-align:left}
+body.in .hero h1{font-size:44px}
+body.in .feat{grid-template-columns:1fr 1fr}
+body.in .shot,body.in .steps,body.in .cta{display:none}
+body.in .card{display:block;animation:slideIn .45s cubic-bezier(.2,.8,.2,1)}
+body.in .hero{animation:fadeL .45s ease}
+@keyframes slideIn{from{opacity:0;transform:translateX(60px)}to{opacity:1;transform:none}}
+@keyframes fadeL{from{opacity:.4;transform:translateX(30px)}to{opacity:1;transform:none}}
+.back{background:none;color:#6b7690;font-size:13px;font-weight:700;padding:4px 8px;border-radius:10px;margin:-6px 0 6px -6px}.back:hover{background:var(--bg)}
+@media (max-width:860px){body:not(.in) .hero{grid-template-areas:"pills" "h1" "sub" "shot" "cta" "steps" "feat"}body:not(.in) .feat{grid-template-columns:1fr 1fr}.feat{grid-template-columns:1fr}body.in .wrap{grid-template-columns:1fr}.hero h1,body.in .hero h1{font-size:38px}body.in .card{order:-1}.start{font-size:19px;padding:14px 30px}}
+@media (prefers-reduced-motion:reduce){.start,body.in .card,body.in .hero{animation:none}}
+
+/* ===== 사용자 스킨(첨부 이미지 그대로) ===== */
+html,body{height:100%;margin:0;overflow:hidden;background:#8fd0f7}
+body::before{content:"";position:fixed;inset:-40px;background:url(__SKIN1__) center/cover;filter:blur(24px) saturate(1.1);opacity:.75;z-index:0}
+body.in::before{background-image:url(__SKIN2__)}
+.stage{position:fixed;left:50%;top:50%;z-index:1;overflow:hidden;border-radius:6px;box-shadow:0 10px 50px rgba(20,60,120,.25)}
+.design{position:absolute;left:0;top:0;width:1448px;height:1086px;transform-origin:0 0}
+.skin{position:absolute;inset:0;width:1448px;height:1086px;display:block;user-select:none;-webkit-user-drag:none}
+#stage2{display:none}body.in #stage1{display:none}body.in #stage2{display:block}
+.hot{position:absolute;background:transparent;border:0;border-radius:22px;cursor:pointer;padding:0;transition:background .15s,box-shadow .15s}
+.hot:hover,.hot:focus-visible{background:rgba(255,255,255,.18);box-shadow:0 0 0 3px rgba(255,255,255,.7)}
+.hot.start{border-radius:44px;animation:pulse2 2.4s ease-in-out infinite}
+.hot.start:hover{background:rgba(255,255,255,.14)}
+@keyframes pulse2{0%,100%{box-shadow:0 0 0 0 rgba(255,140,60,.0)}50%{box-shadow:0 0 0 10px rgba(255,140,60,.25)}}
+#startInfo{position:absolute;left:0;right:0;top:1030px;text-align:center;font-size:17px;font-weight:700;color:#21456e;text-shadow:0 1px 0 #fff,0 0 8px #fff}
+.skincard{display:block!important;position:absolute;left:397px;top:116px;width:654px;height:836px;box-sizing:border-box;background:#fff;border-radius:6px 6px 40px 40px;padding:14px 40px 20px;box-shadow:none;animation:none!important;font-size:19px}
+.skincard .back{font-size:19px;color:#5d6b80;margin:4px 0 8px -6px;background:none}
+.skincard .welcome{background:linear-gradient(90deg,#e3f2ff,#d4ebff);border-radius:22px;padding:12px 22px;font-size:22px;margin-bottom:10px}
+.skincard h2{font-size:36px;font-weight:900;margin:4px 0 6px;color:#1d2433}
+.skincard p.s{font-size:19px;line-height:1.45;color:#3d4757;margin:0 0 16px}
+.skincard label{font-size:20px;font-weight:800}
+.skincard #nick{font-size:24px;height:62px;border-radius:18px;border:2px solid #cfd8e3;padding:0 22px;margin-top:8px;width:100%;box-sizing:border-box}
+.skincard .hint{font-size:16.5px}
+.skincard .agree{font-size:20px;margin:16px 0 14px}
+.skincard .agree input{width:28px;height:28px}
+.skincard .go,.skincard .go2{display:block;width:100%;height:76px;border-radius:40px;font-size:34px;font-weight:900;color:#fff;border:0;margin:0 0 14px;cursor:pointer;position:relative;overflow:hidden}
+.skincard .go{background:linear-gradient(180deg,#ffa53a 0%,#ff7a14 55%,#ef5f06 100%);box-shadow:0 6px 0 #c64c06,inset 0 2px 0 rgba(255,255,255,.5)}
+.skincard .go2{background:linear-gradient(180deg,#3d9bff 0%,#1468e6 60%,#0d55c4 100%);box-shadow:0 6px 0 #0a43a0,inset 0 2px 0 rgba(255,255,255,.45)}
+.skincard .go2 small{font-size:20px;font-weight:700}
+.skincard .go:disabled,.skincard .go2:disabled{filter:grayscale(.55) brightness(1.05);opacity:.75;cursor:not-allowed}
+.skincard .wipe{font-size:20px;color:#7b8594;background:none;display:block;margin:2px auto 12px}
+.skincard .links{gap:14px 18px;margin-top:4px}
+.skincard .lk{font-size:20px;font-weight:800;padding:12px 24px;border-radius:26px;background:#f4f7fb;box-shadow:0 3px 8px rgba(40,80,140,.14);border:0}
+</style>
+</head>
+<body>
+<div class="stage" id="stage1"><div class="design">
+  <img class="skin" src="__SKIN1__" alt="시티 퀘스트 — 도시를 만들고, 지역 문제를 해결하며 배우는 우리 동네 사회 탐험! 도시 만들기, 지역 문제 해결, 주민 토론과 투표, 촌락과 비교, 시민의 하루, 데이터 지도">
+  <button class="hot" data-doc="guide" style="left:133px;top:590px;width:382px;height:111px" aria-label="도시 만들기 안내"></button>
+  <button class="hot" data-doc="guide" style="left:537px;top:590px;width:378px;height:111px" aria-label="지역 문제 해결 안내"></button>
+  <button class="hot" data-doc="guide" style="left:935px;top:590px;width:383px;height:111px" aria-label="주민 토론과 투표 안내"></button>
+  <button class="hot" data-doc="guide" style="left:133px;top:717px;width:382px;height:110px" aria-label="촌락과 비교 안내"></button>
+  <button class="hot" data-doc="guide" style="left:537px;top:717px;width:378px;height:110px" aria-label="시민의 하루 안내"></button>
+  <button class="hot" data-doc="guide" style="left:935px;top:717px;width:383px;height:110px" aria-label="데이터 지도 안내"></button>
+  <button class="hot start" id="startBtn" style="left:516px;top:936px;width:416px;height:88px" aria-label="게임 시작하기"></button>
+  <div id="startInfo"></div>
+</div></div>
+<div class="stage" id="stage2"><div class="design">
+  <img class="skin" src="__SKIN2__" alt="" loading="lazy">
+  <section class="card skincard">
+    <button class="back" id="backBtn">← 게임 소개 보기</button>
+    <div class="welcome" id="welcome"></div>
+    <h2 class="jua">🔑 시장님, 들어오세요!</h2>
+    <p class="s">이름 대신 <b>별명</b>으로 들어와요. 별명과 게임 기록은 <b>이 브라우저 안에만</b> 저장돼요.</p>
+    <label for="nick">별명 (2~10글자)</label>
+    <input id="nick" maxlength="10" placeholder="예: 초록시장, 별빛시장" autocomplete="off">
+    <div class="err" id="nErr"></div>
+    <p class="hint" style="margin-top:10px">⚠️ 진짜 이름, 전화번호, 학교 이름처럼 나를 알 수 있는 정보는 쓰지 마세요.</p>
+    <label class="agree"><input type="checkbox" id="agree"><span><a href="#" data-doc="privacy" style="color:var(--blue);font-weight:700">개인정보 안내</a>와 <a href="#" data-doc="guide" style="color:var(--blue);font-weight:700">이용 안내</a>를 읽고 이해했어요.</span></label>
+    <button class="go" id="go" disabled>🚀 새로 시작하기</button>
+    <button class="go2" id="cont" disabled style="display:none">📂 이어하기 <small id="contInfo"></small></button>
+    <button class="wipe" id="wipeBtn">🗑️ 이 기기 기록 지우기</button>
+    <div class="links">
+      <button class="lk" data-doc="guide">📘 이용 안내</button>
+      <button class="lk" data-doc="privacy">🔒 개인정보 안내</button>
+      <button class="lk" data-doc="teacher">🍎 선생님 안내</button>
+      <button class="lk" data-doc="copyright">©️ 저작권 안내</button>
+    </div>
+  </section>
+</div></div>
+<div id="mBg"><div id="m"><button id="mX" aria-label="닫기">✕</button><div id="mBody"></div><div style="text-align:center"><button class="ok" id="mOk">확인했어요</button></div></div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }, del(k) { try { localStorage.removeItem(k); } catch (e) { } } };
+const DOCS = {
+  privacy: `<h2>🔒 개인정보 수집·이용 안내</h2>
+    <p>「시티 퀘스트: 우리 동네 시장님」(이하 '게임')은 어린이가 안전하게 쓸 수 있도록 <b>개인을 알아볼 수 있는 정보를 받지 않아요.</b></p>
+    <table><tr><th>받지 않는 정보</th><td>실제 이름, 학교 이름, 생년월일, 전화번호, 이메일, 주소, 사진, 위치 정보 등 나를 알아볼 수 있는 정보. 회원가입도 없어요.</td></tr>
+    <tr><th>사용하는 정보</th><td>① <b>별명</b>: 게임 화면에 "OOO 시장님"으로 보여 주려고 써요.<br>② <b>게임 기록</b>: 도시 모습, 돈, 해결한 문제, 업적 등 이어서 하기를 위한 기록이에요.</td></tr>
+    <tr><th>저장하는 곳</th><td>모든 정보는 <b>지금 쓰는 기기의 브라우저 안(로컬 저장소)</b>에만 저장돼요. 게임을 만든 사람이나 다른 서버로 보내지 않아요.</td></tr>
+    <tr><th>보관 기간과 삭제</th><td>직접 지우기 전까지 이 기기에 남아요. <b>[이 기기 기록 지우기]</b> 버튼이나 브라우저의 '인터넷 사용 기록 삭제'로 언제든 지울 수 있어요.</td></tr>
+    <tr><th>다른 곳에 주기</th><td>어떤 정보도 다른 사람이나 회사에 주지 않고, 광고에도 쓰지 않아요.</td></tr>
+    <tr><th>외부 서비스</th><td>글꼴(Google Fonts)과 3D 엔진(three.js, jsDelivr) 파일을 인터넷에서 불러와요. 이때 기기의 접속 정보(IP 주소 등)가 해당 서비스에 기록될 수 있어요.</td></tr>
+    <tr><th>문의</th><td>궁금한 점은 수업을 진행하는 선생님께 물어보세요. 만 14세 미만 어린이는 보호자나 선생님과 함께 읽어 주세요.</td></tr></table>
+    <div style="text-align:center"><button class="lk" id="wipe" style="margin-top:8px">🗑️ 이 기기 기록 지우기</button></div>`,
+  guide: `<h2>📘 이용 안내</h2>
+    <h4>🎮 게임 방법</h4><ol><li>도로를 놓고 그 옆에 🏠주거·🏬상업·🏭공업지구를 지정하면 건물이 들어서고 5단계까지 자라요.</li><li>도시가 커지면 📮민원함에 <b>지역 문제</b>가 생겨요. 문제 확인 → 원인 찾기 → 해결 방안 → 의견 모으기 → 실천하기 순서로 해결해요.</li><li>발전소·재개발처럼 의견이 갈리는 일은 <b>주민 토론</b>을 하고 투표로 정할 수 있어요.</li><li>세금과 운영비를 살피며 돈을 아껴 써요. 관광·특산물·사업으로 돈을 벌 수 있어요.</li><li>🧭탐구 탭에서 산지촌·어촌·농촌과 비교하고, 👀1인칭으로 시민의 출근길을 체험해요.</li></ol>
+    <h4>🖱️ 조작법</h4><table><tr><th>마우스 왼쪽 끌기</th><td>지도 움직이기 / 도구를 고르면 설치하기</td></tr><tr><th>마우스 오른쪽 끌기</th><td>화면 돌리기</td></tr><tr><th>마우스 휠</th><td>확대·축소</td></tr><tr><th>Space · Esc</th><td>일시정지 · 도구 취소</td></tr></table>
+    <h4>🎯 게임 모드</h4><p><b>자유 모드</b>: 빈 땅에서 나만의 도시를 만들어요.<br><b>시나리오 미션</b>: 오염된 강, 꽉 막힌 신도시, 사람이 떠나는 시골 마을처럼 문제가 있는 도시를 정해진 기간 안에 살려요.</p>
+    <h4>💻 권장 환경</h4><p>크롬·엣지 최신 버전, 컴퓨터나 태블릿(마우스 권장). 3D 그래픽을 쓰기 때문에 오래된 기기에서는 느릴 수 있어요. 느리면 저절로 그림자를 줄여요.</p>
+    <h4>💾 저장</h4><p>5일마다 자동으로 저장되고, 💾 버튼으로 직접 저장할 수도 있어요. 같은 기기·같은 브라우저에서 이어서 할 수 있어요.</p>
+    <h4>🙏 지켜 주세요</h4><p>별명에 친구를 놀리는 말이나 나쁜 말을 쓰지 않아요. 게임 시간은 선생님·보호자와 정한 만큼만 해요.</p>`,
+  teacher: `<h2>🍎 선생님 안내</h2>
+    <h4>📚 관련 성취기준 (2022 개정 사회과)</h4>
+    <table><tr><th>[4사10-01]</th><td>여러 지역의 자연환경과 인문환경의 특징을 살펴보고, 환경의 이용과 개발에 따른 변화를 탐구한다.</td></tr>
+    <tr><th>[4사10-02]</th><td>사례에서 도시의 인구, 교통, 산업 등의 특징을 탐구하고, 도시에서의 삶의 모습을 이해한다.</td></tr>
+    <tr><th>관련</th><td>지역 문제의 해결 과정(문제 확인 → 원인 → 해결 방안 → 의사 결정 → 실천), 주민 참여, 대화와 타협, 다수결의 원리</td></tr></table>
+    <h4>🧭 수업 활용 예시 (2~3차시)</h4><ol><li><b>1차시</b>: 자유 모드로 도시를 만들며 자연환경·인문환경 지도 비교, 📔개발 일지로 전후 변화 살펴보기</li><li><b>2차시</b>: 시나리오 미션 하나를 모둠별로 해결하고 해결 방법 발표하기</li><li><b>3차시</b>: 촌락 비교·주민 토론 기록을 바탕으로 '우리 지역 문제 해결 계획서' 쓰기</li></ol>
+    <h4>⚙️ 참고</h4><p>학생 정보는 서버로 전송되지 않으며 각 기기에만 저장돼요. 공용 컴퓨터에서는 수업이 끝난 뒤 첫 화면의 [이 기기 기록 지우기]를 눌러 주세요.</p>`,
+  copyright: `<h2>©️ 저작권 안내</h2>
+    <p>이 게임의 <b>프로그램, 화면 디자인, 3D 건물 모델, 지역 문제 이야기와 퀴즈, 온투 마크</b> 등 모든 콘텐츠의 저작권은 <b>온투</b>에 있어요.</p>
+    <h4>✅ 할 수 있어요</h4><ul><li>학교 수업과 가정 학습에서 자유롭게 사용하기</li><li>수업 자료에 게임 화면을 출처(copyright by 온투)와 함께 싣기</li></ul>
+    <h4>🚫 하면 안 돼요</h4><ul><li>허락 없이 프로그램이나 콘텐츠를 복제해 판매하거나 유료로 배포하기</li><li>온투 마크와 저작권 표시를 지우거나 바꾸기</li><li>다른 사람이 만든 것처럼 속여서 올리기</li></ul>
+    <div style="text-align:center;margin-top:10px"><img src="__ICON__" alt="온투 마크" style="width:34px"><div style="font-weight:700;color:#21456e">copyright by 온투</div></div>`,
+};
+function openDoc(k) { $('#mBody').innerHTML = DOCS[k]; $('#mBg').style.display = 'flex'; const w = $('#wipe'); if (w) w.onclick = wipeAll; }
+document.addEventListener('click', e => { const d = e.target.closest('[data-doc]'); if (d) { e.preventDefault(); openDoc(d.dataset.doc); } });
+$('#mX').onclick = $('#mOk').onclick = () => $('#mBg').style.display = 'none';
+$('#mBg').onclick = e => { if (e.target.id === 'mBg') $('#mBg').style.display = 'none'; };
+const BAD = ['바보', '멍청', '병신', '시발', '씨발', '개새', '죽어', '꺼져'];
+function check() {
+  const v = $('#nick').value.trim(); let err = '';
+  if (v && v.length < 2) err = '2글자 이상 써 주세요.'; else if (BAD.some(b => v.includes(b))) err = '고운 말로 별명을 지어 주세요. 🙂'; else if (/\d{3,}|@|010/.test(v)) err = '숫자·연락처처럼 보이는 정보는 쓰지 마세요.';
+  $('#nErr').textContent = err; $('#go').disabled = !(v.length >= 2 && !err && $('#agree').checked);
+}
+['input', 'change'].forEach(ev => { $('#nick').addEventListener(ev, check); $('#agree').addEventListener(ev, check); });
+const prev = (() => { try { return JSON.parse(store.get('mayor_user') || 'null'); } catch (e) { return null; } })();
+if (prev && prev.nick) { $('#nick').value = prev.nick; $('#agree').checked = true; $('#welcome').style.display = 'block'; $('#welcome').innerHTML = `👋 다시 왔군요, <b>${prev.nick.replace(/</g, '&lt;')}</b> 시장님!`; check(); }
+$('#nick').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); });
+function saveInfo() { try { const d = JSON.parse(store.get('mayorCity6_save') || 'null'); return d && d.S ? d : null; } catch (e) { return null; } }
+function refreshCont() { const sv = saveInfo(); const b = $('#cont'); if (!sv) { b.style.display = 'none'; return; } b.style.display = 'block'; $('#contInfo').textContent = `· ${sv.S.name || '내 도시'} ${sv.S.day || 1}일째`; b.disabled = $('#go').disabled; }
+refreshCont(); ['input', 'change'].forEach(ev => { $('#nick').addEventListener(ev, refreshCont); $('#agree').addEventListener(ev, refreshCont); });
+function wipeAll() { if (!confirm('이 기기(브라우저)에 저장된 별명과 게임 기록을 모두 지울까요?\n지우면 되돌릴 수 없어요.')) return; try { Object.keys(localStorage).filter(k => k.startsWith('mayor')).forEach(k => localStorage.removeItem(k)); } catch (e) { } alert('이 기기의 기록을 모두 지웠어요.'); location.reload(); }
+$('#wipeBtn').onclick = wipeAll;
+function fitSkin() { const k = Math.min(innerWidth / 1448, innerHeight / 1086); document.querySelectorAll('.stage').forEach(st => { st.style.width = 1448 * k + 'px'; st.style.height = 1086 * k + 'px'; st.style.marginLeft = -724 * k + 'px'; st.style.marginTop = -543 * k + 'px'; st.querySelector('.design').style.transform = 'scale(' + k + ')'; }); }
+addEventListener('resize', fitSkin); fitSkin();
+document.querySelectorAll('.hot[data-doc]').forEach(b => b.onclick = () => openDoc(b.dataset.doc));
+function enter() { document.body.classList.add('in'); window.scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#nick').focus(), 350); }
+$('#startBtn').onclick = enter;
+$('#backBtn').onclick = () => { document.body.classList.remove('in'); window.scrollTo({ top: 0 }); };
+if (prev && prev.nick) $('#startInfo').innerHTML = `👋 다시 왔군요, <b>${prev.nick.replace(/</g, '&lt;')}</b> 시장님!` + (saveInfo() ? ' 이어하기도 할 수 있어요.' : '');
+$('#cont').onclick = () => { store.set('mayor_user', JSON.stringify({ nick: $('#nick').value.trim(), at: Date.now() })); location.href = 'game.html?continue'; };
+$('#go').onclick = () => {
+  if (saveInfo() && !confirm('이 기기에 저장된 도시가 있어요. 새로 시작해도 저장된 기록은 남아 있고, 새 도시를 저장하면 그때 바뀌어요. 새로 시작할까요?')) return;
+  const u = { nick: $('#nick').value.trim(), at: Date.now() };
+  store.set('mayor_user', JSON.stringify(u)); location.href = 'game.html';
+};
+</script>
+</body>
+</html>
