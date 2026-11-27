@@ -1671,8 +1671,7 @@ function rebuildTile(k, anim = true) {
     if (Fz.slope) { const gg = Math.hypot(g.gx, g.gz); y = g.yc; if (gg > 0.01) { ry = Math.atan2(-g.gx, -g.gz); a = Math.atan(gg); } }
     const m4 = new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(a, ry, 0, 'YXZ')), new THREE.Vector3(sc[0] * (anim ? 0.01 : 1), sc[1] * (anim ? 0.01 : 1), sc[0] * (anim ? 0.01 : 1)));
     t.ry = ry; t.y = y; t.h = addModel(name, m4); t.big = { cx, cz, a, sc }; applyTint(t);
-    if (t.type === 'port_ferry' && MODEL.ship_cruise) { const bm = new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), new THREE.Vector3(1, 1, 1));
-      const sm = bm.clone().multiply(new THREE.Matrix4().makeTranslation(0, -0.16, 1.02)); const h = addModel('ship_cruise', sm); t.decoH.push(h); SHIPS.push({ t, h, m: sm, ph: Math.random() * 6 }); }
+    if (t.type === 'port_ferry' || t.type === 'port_cargo') t.berth = { x: cx + Math.sin(ry) * 1.02, z: cz + Math.cos(ry) * 1.02, yaw: ry };   // 정박 자리(운항하는 배가 여기에 대요)
     attachLmAnim(t, new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(a, ry, 0, 'YXZ')), new THREE.Vector3(sc[0], sc[1], sc[0])));
     if (anim) anims.push({ t, d: 0.7, a: 0 });
     if (['pub', 'transit', 'landmark', 'leisure'].includes(Fz.cat)) { const sp = iconSprite(t.type); sp.position.set(cx, y + MODEL[name].top * sc[1] + 0.9, cz); scene.add(sp); t.icon = sp; }
@@ -3022,21 +3021,28 @@ function refreshShipNet() {
     p.links = ports.filter(o => o !== p && B.prev[o.dock] !== -2);
   }
   // 없어진 항구의 배는 정리
-  for (const s of SHIP.list) if (!ports.some(p => p.k === s.port.k)) s.dead = true;
+  for (const s of SHIP.list) if (!ports.some(p => p.k === s.home.k)) s.dead = true;
   SHIP.list = SHIP.list.filter(s => { if (s.dead) { removeModel(s.h); return false; } return true; });
   for (const p of ports) {
-    const old = SHIP.list.filter(s => s.port.k === p.k); old.forEach(s => s.port = p);
-    const want = 2;
+    const old = SHIP.list.filter(s => s.home.k === p.k); old.forEach(s => { s.home = p; if (s.port.k === p.k) s.port = p; });
+    SHIP.list.forEach(s => { const q = ports.find(o => o.k === s.port.k); s.port = q || s.home; if (s.dest && s.dest.port) s.dest.port = ports.find(o => o.k === s.dest.port.k) || s.home; });
+    const want = 1;   // 항구 1곳당 배 1척
     for (let q = old.length; q < want; q++) SHIP.list.push(newShip(p, q));
   }
   SHIP.ports = ports;
 }
 function newShip(p, q) {
-  const model = p.kind === 'port_ferry' ? 'ship_ferry_mv' : (q % 2 ? 'ship_tanker_mv' : 'ship_cargo_mv');
-  const s = { port: p, model, h: addModel(model, placeMatrix(0, -50, 0)), pos: new V3(), yaw: 0, path: null, seg: 0, u: 0, state: 'dock', wait: q === 0 ? 2 : 0.5 + Math.random() * 2, sp: model === 'ship_ferry_mv' ? 1.0 : 0.75, v: 0 };
-  const d = tiles[p.dock]; s.pos.set(tileX(d.i), 0, tileZ(d.j)); s.at = p.dock;
-  if (q === 1) { s.state = 'out'; s.wait = 1 + Math.random() * 3; }   // 두 번째 배는 바다(맵 밖)에서 들어와요
+  // 여객선 터미널 = 항구에 만들어 둔 3D 유람선(ship_cruise), 화물 항구 = 화물선/유조선
+  const model = p.kind === 'port_ferry' ? (MODEL.ship_cruise ? 'ship_cruise' : 'ship_ferry_mv') : (p.k % 2 ? 'ship_tanker_mv' : 'ship_cargo_mv');
+  const s = { port: p, home: p, model, h: addModel(model, placeMatrix(0, -50, 0)), pos: new V3(), yaw: 0, path: null, seg: 0, u: 0, state: 'dock', wait: 2 + Math.random() * 2, sp: model === 'ship_cruise' ? 0.85 : 0.75, sc: model === 'ship_cruise' ? 0.85 : 0.8, v: 0 };
+  const b = berthOf(p); s.pos.set(b.x, 0, b.z); if (b.yaw != null) s.yaw = b.yaw;
   return s;
+}
+function berthOf(p) { const d = tiles[p.dock]; return p.t.berth || { x: tileX(d.i), z: tileZ(d.j), yaw: null }; }
+// 정박 자리가 차 있거나(정박 중) 다른 배가 그 항구로 들어오는 중이면 '사용 중'
+function berthBusy(p, self) {
+  return SHIP.list.some(o => o !== self && !o.dead && ((o.state === 'dock' && o.port.k === p.k) ||
+    (o.state === 'sail' && o.dest && (((o.dest.kind === 'dock' || o.dest.kind === 'turn') && o.port.k === p.k) || (o.dest.kind === 'port' && o.dest.port.k === p.k)))));
 }
 // 칸 목록 → 오른쪽 차로로 비켜 가는 점 목록(바깥 끝은 맵 밖으로 4칸 더)
 function shipPoints(keys, outStart, outEnd) {
@@ -3051,10 +3057,12 @@ function planTrip(s) {
   const p = s.port; let route = null;
   if (s.state === 'out') {   // 맵 밖 → 항구
     if (!p.edges.length) { s.state = 'dock'; s.wait = 3; return; }
+    if (berthBusy(p, s)) { s.wait = 3 + Math.random() * 3; return; }   // 정박한 배가 있으면 바다에서 기다려요
     const e = p.edges[(Math.random() * p.edges.length) | 0]; route = shipPoints(pathTo(p.B, e).reverse(), true, false); s.dest = { kind: 'dock', k: p.dock };
   } else {                   // 항구 → (여객선은 이어진 다른 항구로 자주) / 맵 밖 / 가장 먼 물
-    const toPort = p.links.length && (s.model === 'ship_ferry_mv' ? Math.random() < 0.6 : Math.random() < 0.2);
-    if (toPort) { const o = p.links[(Math.random() * p.links.length) | 0]; route = shipPoints(pathTo(p.B, o.dock), false, false); s.dest = { kind: 'port', port: o }; }
+    const free = p.links.filter(o => !berthBusy(o, s));
+    const toPort = free.length && (s.model !== 'ship_cargo_mv' && s.model !== 'ship_tanker_mv' ? Math.random() < 0.6 : Math.random() < 0.2);
+    if (toPort) { const o = free[(Math.random() * free.length) | 0]; route = shipPoints(pathTo(p.B, o.dock), false, false); s.dest = { kind: 'port', port: o }; }
     else if (p.edges.length) { const e = p.edges[(Math.random() * p.edges.length) | 0]; route = shipPoints(pathTo(p.B, e), false, true); s.dest = { kind: 'out' }; }
     else { route = shipPoints(pathTo(p.B, p.far), false, false); s.dest = { kind: 'turn' }; }
   }
@@ -3096,7 +3104,10 @@ function updateShips(dt, time) {
     if (s.state === 'dock' || s.state === 'out') {
       s.wait -= dt; if (s.state === 'out') setModelMatrix(s.h, placeMatrix(0, -50, 0));
       if (s.wait <= 0) planTrip(s);
-      if (s.state === 'dock') { const bob = Math.sin(time * 0.8 + s.yaw) * 0.01; setModelMatrix(s.h, placeMatrix(s.pos.x, bob, s.pos.z, s.yaw, 1, 0.8)); }
+      if (s.state === 'dock') {   // 정박 자리로 천천히 붙어요
+        const b = berthOf(s.port), k = 1 - Math.exp(-1.2 * dt); s.pos.x += (b.x - s.pos.x) * k; s.pos.z += (b.z - s.pos.z) * k;
+        if (b.yaw != null) { const d = Math.atan2(Math.sin(b.yaw - s.yaw), Math.cos(b.yaw - s.yaw)); s.yaw += d * k; }
+        const bob = Math.sin(time * 0.8 + s.home.k) * 0.01; setModelMatrix(s.h, placeMatrix(s.pos.x, bob, s.pos.z, s.yaw, 1, s.sc)); }
       continue;
     }
     // 항해: 앞 2칸 안에 도개교가 있으면 열어 달라고 하고, 다 열릴 때까지 기다려요
@@ -3107,12 +3118,12 @@ function updateShips(dt, time) {
     while (s.u >= 1 && s.seg < s.path.length - 2) { s.u -= 1; s.seg++; }
     const a = s.path[s.seg], b = s.path[s.seg + 1], p = a.clone().lerp(b, Math.min(1, s.u));
     s.pos.lerp(p, 1 - Math.exp(-6 * dt)); let d = Math.atan2(-(b.z - a.z), b.x - a.x) - s.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); s.yaw += d * (1 - Math.exp(-2.5 * dt));
-    setModelMatrix(s.h, placeMatrix(s.pos.x, 0, s.pos.z, s.yaw, 1, 0.8));
+    setModelMatrix(s.h, placeMatrix(s.pos.x, 0, s.pos.z, s.yaw, 1, s.sc));
     if (s.seg >= s.path.length - 2 && s.u >= 1) {   // 도착
       const D = s.dest;
-      if (D.kind === 'out') { s.state = 'out'; s.wait = 5 + Math.random() * 8; }
+      if (D.kind === 'out') { s.state = 'out'; s.port = s.home; s.wait = 5 + Math.random() * 8; }
       else if (D.kind === 'turn') { const r = shipPoints(pathTo(s.port.B, s.port.far).reverse(), false, false); s.path = r.P; s.pkeys = r.keys; s.seg = 0; s.u = 0; s.dest = { kind: 'dock' }; }
-      else { if (D.kind === 'port') s.port = D.port; s.state = 'dock'; s.wait = 5 + Math.random() * 4; }
+      else { if (D.kind === 'port') s.port = D.port; s.state = 'dock'; s.wait = 6 + Math.random() * 5; }
     }
   }
   // 도개교 열고 닫기(다리 위에 차가 있으면 다 지나갈 때까지 기다렸다 열어요)

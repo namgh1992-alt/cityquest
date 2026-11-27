@@ -190,8 +190,7 @@ function rebuildTile(k, anim = true) {
     if (Fz.slope) { const gg = Math.hypot(g.gx, g.gz); y = g.yc; if (gg > 0.01) { ry = Math.atan2(-g.gx, -g.gz); a = Math.atan(gg); } }
     const m4 = new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(a, ry, 0, 'YXZ')), new THREE.Vector3(sc[0] * (anim ? 0.01 : 1), sc[1] * (anim ? 0.01 : 1), sc[0] * (anim ? 0.01 : 1)));
     t.ry = ry; t.y = y; t.h = addModel(name, m4); t.big = { cx, cz, a, sc }; applyTint(t);
-    if (t.type === 'port_ferry' && MODEL.ship_cruise) { const bm = new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), new THREE.Vector3(1, 1, 1));
-      const sm = bm.clone().multiply(new THREE.Matrix4().makeTranslation(0, -0.16, 1.02)); const h = addModel('ship_cruise', sm); t.decoH.push(h); SHIPS.push({ t, h, m: sm, ph: Math.random() * 6 }); }
+    if (t.type === 'port_ferry' || t.type === 'port_cargo') t.berth = { x: cx + Math.sin(ry) * 1.02, z: cz + Math.cos(ry) * 1.02, yaw: ry };   // 정박 자리(운항하는 배가 여기에 대요)
     attachLmAnim(t, new THREE.Matrix4().compose(new THREE.Vector3(cx, y, cz), new THREE.Quaternion().setFromEuler(new THREE.Euler(a, ry, 0, 'YXZ')), new THREE.Vector3(sc[0], sc[1], sc[0])));
     if (anim) anims.push({ t, d: 0.7, a: 0 });
     if (['pub', 'transit', 'landmark', 'leisure'].includes(Fz.cat)) { const sp = iconSprite(t.type); sp.position.set(cx, y + MODEL[name].top * sc[1] + 0.9, cz); scene.add(sp); t.icon = sp; }
