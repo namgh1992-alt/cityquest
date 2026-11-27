@@ -872,7 +872,7 @@ function frame() {
     const vdt = dt * (speed ? Math.min(speed, 2) : 0);
     updateCars(vdt); updateTrains(vdt);
     smokeAcc += dt * (speed ? 1 : 0.3);
-    if (smokeAcc > 0.12) { smokeAcc = 0;
+    if (smokeAcc > (GFX.level === 'low' ? 0.35 : 0.12)) { smokeAcc = 0;
       const dirty = 1 - Math.min(0.6, S.bonus.pollution);
       for (const t of tiles) if (t.type === 'ind' && t.h && t.lvl > 1 && t.lvl < 5) { const M = MODEL[modelFor(t)]; if (!M) continue;
         for (const e of M.emit) { _ev.set(e[0], e[1], e[2]).applyAxisAngle(new V3(0, 1, 0), t.ry || 0); spawnP(tileX(t.i) + _ev.x, t.y + _ev.y, tileZ(t.j) + _ev.z, 0.25 + Math.random() * 0.2, 0.7 + Math.random() * 0.3, (Math.random() - 0.5) * 0.2, 3.5, 0.6, { r: 0.55 + 0.3 * (1 - dirty), g: 0.55 + 0.3 * (1 - dirty), b: 0.58 + 0.3 * (1 - dirty), a: 0.5 * dirty + 0.15 }, 0.9); } }
@@ -894,7 +894,7 @@ function frame() {
   const tg = controls.target; tg.x = clamp(tg.x, -HALF - 4, HALF + 4); tg.z = clamp(tg.z, -HALF - 4, HALF + 4); tg.y = 0;
   if (!FP.on) controls.update(dt);
   waterU.uT.value = tNow;
-  renderScene();
+  if (shouldDraw()) renderScene();
 }
 // ---------- boot ----------
 applyGfx((location.search.match(/gfx=(high|mid|low)/) || [])[1] || GFX.level, true);

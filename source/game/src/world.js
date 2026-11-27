@@ -23,7 +23,7 @@ const HALF = N * T / 2;
 
 // ---------- renderer / scene ----------
 const view = document.getElementById('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: !/gfx=low/.test(location.search) && (navigator.hardwareConcurrency || 4) > 4 && (navigator.deviceMemory || 8) > 4 && !/Mobi|Android/i.test(navigator.userAgent), powerPreference: 'high-performance', stencil: false });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -273,8 +273,7 @@ function loadAssets(onProgress) {
     const parse = (ab) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(ab, '', (g) => { try { onGLTF(g); } catch (e) { reject(e); } }, (err) => { ASSET_STATE.err = err; reject(err); });
     const viaJs = () => import('./city_glb.js').then(mod => {   // 예비 경로: base64 모듈
       if (onProgress) onProgress(0.6);
-      const bin = atob(mod.default); const buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-      parse(buf.buffer);
+      return fetch('data:application/octet-stream;base64,' + mod.default).then(r => r.arrayBuffer()).catch(() => { const bin = atob(mod.default); const buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); return buf.buffer; }).then(ab => parse(ab));
     }).catch(err => { ASSET_STATE.err = err; reject(err); });
     viaJs();
   });

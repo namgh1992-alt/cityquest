@@ -781,7 +781,7 @@ function carTarget(c) {
 function carYaw(c) { const a = tiles[c.from], b = tiles[c.to]; return Math.atan2(-(b.j - a.j), b.i - a.i); }
 function updateCars(dt) {
   if (!C) return;
-  const rush = rushFactor(); const target = Math.min(170, Math.floor((C.pop / 6 + C.jobs / 14) * rush * (C.modes.car / 0.8) + C.hwyN * 0.6), Math.floor((C.roads * 1.3 + C.hwyN * 0.8) * Math.max(1, rush)));
+  const rush = rushFactor(); const target = Math.min(GFX.level === 'low' ? 80 : GFX.level === 'mid' ? 130 : 170, Math.floor((C.pop / 6 + C.jobs / 14) * rush * (C.modes.car / 0.8) + C.hwyN * 0.6), Math.floor((C.roads * 1.3 + C.hwyN * 0.8) * Math.max(1, rush)));
   if (cars.length < target && Math.random() < 0.2) spawnCar();
   if (cars.length > target + 2) { const c = cars.pop(); removeModel(c.h); }
   buildCarGrid();

@@ -3,7 +3,7 @@
 // 저장된 설정이 없으면 기기 성능에 맞춰 그래픽 단계를 고르기 (휴대기기·저사양은 보통/낮음)
 function autoGfx() { const n = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 8, mob = /Mobi|Android|iPad|iPhone/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1100);
   if (mob || n <= 2 || mem <= 2) return 'low'; if (n <= 4 || mem <= 4) return 'mid'; return 'high'; }
-const GFX = { level: (() => { try { return localStorage.getItem('mayor_gfx') || autoGfx(); } catch (e) { return autoGfx(); } })() };
+const GFX = { level: 'low', device: autoGfx() };   // 시작은 언제나 '가볍게'(저사양 배려). 🎨 버튼으로 올릴 수 있어요
 // ---- 물리 기반 하늘 ----
 const sky = new Sky(); sky.scale.setScalar(450); sky.material.depthTest = false; sky.material.depthWrite = false; sky.renderOrder = -10; sky.frustumCulled = false;
 sky.material.fragmentShader = 'uniform float skyGain;\n' + sky.material.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * skyGain, 1.0 );');
@@ -20,10 +20,10 @@ scene.fog = new THREE.FogExp2(HAZE_DAY.clone(), 0.0024);
 function updateRealSky(day, sunDir) {
   sky.material.uniforms.sunPosition.value.copy(sunDir); envSky.material.uniforms.sunPosition.value.copy(sunDir);
   if (sky.material.uniforms.time) sky.material.uniforms.time.value = performance.now() * 0.001;
-  sky.visible = day > 0.04; sky.material.uniforms.skyGain.value = 0.18 + 0.26 * day;
+  sky.visible = day > 0.04 && GFX.level !== 'low'; sky.material.uniforms.skyGain.value = 0.18 + 0.26 * day;
   const f = scene.fog.color; if (day > 0.5) f.copy(HAZE_DUSK).lerp(HAZE_DAY, (day - 0.5) * 2); else f.copy(HAZE_NIGHT).lerp(HAZE_DUSK, day * 2);
   scene.fog.density = 0.0021 + 0.001 * (1 - day);
-  if (Math.abs(sunDir.y - envSunY) > 0.04) { // 하늘이 바뀌면 주변광(반사)도 새로 굽는다
+  if (Math.abs(sunDir.y - envSunY) > (GFX.level === 'low' ? 0.2 : 0.04)) { // 하늘이 바뀌면 주변광(반사)도 새로 굽는다
     envSunY = sunDir.y; envSky.material.uniforms.skyGain.value = 0.05 + 0.07 * day;
     const rt = pmrem.fromScene(envScene, 0, 0.1, 200); if (envRT) envRT.dispose(); envRT = rt; scene.environment = rt.texture;
   }
@@ -42,11 +42,11 @@ function setupComposer() {
 }
 window.addEventListener('resize', () => { if (composer) composer.setSize(window.innerWidth, window.innerHeight); });
 function applyGfx(level, quiet) {
-  GFX.level = level; try { localStorage.setItem('mayor_gfx', level); } catch (e) { }
+  GFX.level = level;
   const shadows = level !== 'low';
   if (renderer.shadowMap.enabled !== shadows) { renderer.shadowMap.enabled = shadows; sun.castShadow = shadows; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); }
   const ms = level === 'high' ? 4096 : 2048; if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-  renderer.setPixelRatio(level === 'low' ? 1 : Math.min(window.devicePixelRatio, level === 'high' ? 1.75 : 1.25));
+  renderer.setPixelRatio(level === 'low' ? Math.min(1, window.devicePixelRatio) : Math.min(window.devicePixelRatio, level === 'high' ? 1.75 : 1.25));
   if (level === 'high' && !composer) setupComposer();
   if (composer) composer.setSize(window.innerWidth, window.innerHeight);
   const b = document.getElementById('bGfx'); if (b) b.textContent = { high: '🎨 실사', mid: '🎨 보통', low: '🎨 가볍게' }[level];
@@ -182,4 +182,11 @@ function updateWeather(dt) {
     if (wxPos[q * 3 + 1] < 0) { wxPos[q * 3 + 1] = 25 + Math.random() * 5; wxPos[q * 3] = (Math.random() - 0.5) * 70; wxPos[q * 3 + 2] = (Math.random() - 0.5) * 70; }
   }
   wxGeo.attributes.position.needsUpdate = true;
+}
+
+// 가볍게 모드: 화면을 초당 30번만 다시 그려요(게임 계산은 그대로)
+let _lastDraw = 0;
+function shouldDraw() {
+  if (GFX.level !== 'low') return true;
+  const t = performance.now(); if (t - _lastDraw < 31) return false; _lastDraw = t; return true;
 }
