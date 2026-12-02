@@ -1,7 +1,7 @@
 // ===================== 실사 렌더링: 하늘 · 대기 · AO 후처리 · 깊이 있는 물 · 주차된 차 =====================
 // ---- 그래픽 품질 ----
 // 저장된 설정이 없으면 기기 성능에 맞춰 그래픽 단계를 고르기 (휴대기기·저사양은 보통/낮음)
-function autoGfx() { const n = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 8, mob = /Mobi|Android|iPad|iPhone/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1100);
+function autoGfx() { const n = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 8, mob = DEVICE.mobile || (navigator.maxTouchPoints > 1 && innerWidth < 1100);
   if (mob || n <= 2 || mem <= 2) return 'low'; if (n <= 4 || mem <= 4) return 'mid'; return 'high'; }
 const GFX = { level: 'low', device: autoGfx() };   // 시작은 언제나 '가볍게'(저사양 배려). 🎨 버튼으로 올릴 수 있어요
 // ---- 물리 기반 하늘 ----
@@ -45,8 +45,9 @@ function applyGfx(level, quiet) {
   GFX.level = level;
   const shadows = level !== 'low';
   if (renderer.shadowMap.enabled !== shadows) { renderer.shadowMap.enabled = shadows; sun.castShadow = shadows; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); }
-  const ms = level === 'high' ? 4096 : 2048; if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-  renderer.setPixelRatio(level === 'low' ? Math.min(1, window.devicePixelRatio) : Math.min(window.devicePixelRatio, level === 'high' ? 1.75 : 1.25));
+  const ms = level === 'high' ? DEVICE.shadowHigh : DEVICE.shadowMid; if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  // 태블릿: 가볍게·보통은 화소 비율 1(아이패드 1180×820 그대로), 실사도 1.5까지만
+  renderer.setPixelRatio(level === 'low' ? Math.min(1, window.devicePixelRatio) : Math.min(window.devicePixelRatio, DEVICE.mobile ? (level === 'high' ? 1.5 : 1) : (level === 'high' ? 1.75 : 1.25)));
   if (level === 'high' && !composer) setupComposer();
   if (composer) composer.setSize(window.innerWidth, window.innerHeight);
   const b = document.getElementById('bGfx'); if (b) b.textContent = { high: '🎨 실사', mid: '🎨 보통', low: '🎨 가볍게' }[level];
@@ -91,12 +92,13 @@ MAT.water.needsUpdate = true;
 
 // ---- 길가에 주차된 차 ----
 const PARK_COLORS = [0xe9e9e6, 0xe9e9e6, 0xa8adb3, 0x1f2226, 0x6d7176, 0x6d7176, 0x9e2a2b, 0x2d4f7c, 0xb9a98c, 0x3b5d46];
+const PARK_C = PARK_COLORS.map(c => new THREE.Color(c));
 let parked = [];
 function rebuildParked() {
   for (const h of parked) removeModel(h); parked = [];
   if (!MODEL.v_sedan) return; let n = 0;
   for (const t of tiles) {
-    if (t.type !== 'road' || t.bridge || (t.deco & 8) || n > 650) continue;
+    if (t.type !== 'road' || t.bridge || (t.deco & 8) || n > DEVICE.parkCap) continue;
     const nbR = DIRS.map(([dx, dz]) => { const q = tileAt(t.i + dx, t.j + dz); return q && isDrive(q.type); });
     if (nbR.filter(Boolean).length >= 3) continue;                 // 교차로에는 세우지 않음
     DIRS.forEach(([dx, dz], d) => {
@@ -107,8 +109,8 @@ function rebuildParked() {
         const seed = (t.k * 7 + d * 13 + Math.round(s * 10) * 3) % 100; if (seed > (q.type === 'com' ? 62 : 45)) continue;
         const x = tileX(t.i) + dx * 0.56 + along[0] * s, z = tileZ(t.j) + dz * 0.56 + along[1] * s;
         const ry = along[0] ? (seed % 2 ? 0 : Math.PI) : (seed % 2 ? Math.PI / 2 : -Math.PI / 2);
-        const name = ['v_sedan', 'v_sedan', 'v_hatch', 'v_suv'][seed % 4];
-        parked.push(addModel(name, placeMatrix(x, Math.max(0, landH(x, z)) + 0.07, z, ry), PARK_COLORS[seed % PARK_COLORS.length])); n++;
+        const base = ['v_sedan', 'v_sedan', 'v_hatch', 'v_suv'][seed % 4], name = MODEL[base + '@lo'] ? base + '@lo' : base;   // 세워 둔 차는 늘 가벼운 모델
+        parked.push(addModel(name, placeMatrix(x, Math.max(0, landH(x, z)) + 0.07, z, ry), PARK_C[seed % PARK_C.length])); n++;
       }
     });
   }
@@ -184,9 +186,14 @@ function updateWeather(dt) {
   wxGeo.attributes.position.needsUpdate = true;
 }
 
-// 가볍게 모드: 화면을 초당 30번만 다시 그려요(게임 계산은 그대로)
-let _lastDraw = 0;
+// 가볍게 모드·태블릿: 화면을 만지거나 카메라가 움직이는 동안은 매 프레임, 가만히 있을 때는 초당 30번만 다시 그려요(게임 계산은 그대로)
+// → 아이패드가 덜 뜨거워지고 배터리가 오래가요(수업 40분 내내)
+let _lastDraw = 0, _lastTouch = 0; const _camPrev = new THREE.Vector3();
+['pointerdown', 'pointermove', 'wheel', 'touchmove'].forEach(ev => window.addEventListener(ev, e => { if (ev !== 'pointermove' || e.buttons || e.pointerType === 'touch') _lastTouch = performance.now(); }, { passive: true }));
 function shouldDraw() {
-  if (GFX.level !== 'low') return true;
-  const t = performance.now(); if (t - _lastDraw < 31) return false; _lastDraw = t; return true;
+  if (GFX.level !== 'low' && !DEVICE.mobile) return true;
+  const t = performance.now();
+  const moving = _camPrev.distanceToSquared(camera.position) > 1e-6; _camPrev.copy(camera.position);
+  if (moving || t - _lastTouch < 400) { _lastDraw = t; return true; }
+  if (t - _lastDraw < 31) return false; _lastDraw = t; return true;
 }

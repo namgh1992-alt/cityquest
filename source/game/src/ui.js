@@ -740,6 +740,15 @@ function save(silent) {
   catch (e) { if (!silent) toast('저장할 수 없는 환경이에요.', 'bad'); }
 }
 $('#bSave').onclick = () => save(false);
+// 아이패드 사파리는 메모리가 모자라면 3D 화면(WebGL)을 강제로 끊어요 → 바로 저장하고 '이어서 하기'로 다시 열 수 있게 안내
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault(); try { if (running) save(true); } catch (er) { }
+  const d = document.createElement('div'); d.id = 'glLost';
+  d.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(15,20,30,.88);color:#fff;font:600 18px/1.6 sans-serif;text-align:center';
+  d.innerHTML = '<div>⚠️ 기기 메모리가 부족해 3D 화면이 멈췄어요.<br><small style="font-weight:400">도시는 방금 저장했어요. 다른 앱·탭을 닫고 다시 열어 주세요.</small><br><button style="margin-top:14px;font:700 18px sans-serif;padding:10px 22px;border-radius:12px;border:0;background:#3fa7ff;color:#fff">🔄 이어서 하기</button></div>';
+  d.querySelector('button').onclick = () => { const u = new URL(location.href); u.searchParams.set('continue', '1'); location.href = u.toString(); };
+  document.body.appendChild(d);
+}, false);
 $('#bSun').onclick = () => { fixedDay = !fixedDay; $('#bSun').textContent = fixedDay ? '☀️' : '🌗'; toast(fixedDay ? '☀️ 항상 낮으로 고정했어요.' : '🌗 낮과 밤이 바뀌어요.', ''); };
 function loadSaved() { try { const d = localStorage.getItem(SAVE_KEY); return d ? JSON.parse(d) : null; } catch (e) { return null; } }
 
@@ -892,7 +901,7 @@ function frame() {
     acc += dt * speed;
     if (acc >= DAY_SEC) { acc -= DAY_SEC; dayTick(); }
     const vdt = dt * (speed ? Math.min(speed, 2) : 0);
-    updateCars(vdt); updateTrains(vdt); updateShips(vdt, tNow);
+    updateCars(vdt, dt); updateTrains(vdt, dt); updateShips(vdt, tNow);
     smokeAcc += dt * (speed ? 1 : 0.3);
     if (smokeAcc > (GFX.level === 'low' ? 0.35 : 0.12)) { smokeAcc = 0;
       const dirty = 1 - Math.min(0.6, S.bonus.pollution);
@@ -929,4 +938,4 @@ loadAssets(p => { $('#loadMsg').textContent = `🧱 Blender 3D 모델 불러오�
   $('#loadMsg').textContent = ''; $('#bNew').disabled = false; previewMap();
   if (/[?&]continue/.test(location.search)) { const s0 = loadSaved(); if (s0) setTimeout(() => startGame(s0), 50); }
 }).catch(err => { $('#loadMsg').textContent = '⚠️ 3D 모델을 불러오지 못했어요. 새로고침해 주세요.'; console.error(err); });
-window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ, trains, tiles, ships: SHIP, DB, canPlace, placeIssue, applyAgreed: s => { debateAgreed = true; applySel(s); debateAgreed = false; }, unlockAll: () => { S.unlocked = Object.keys(DISTRICTS); }, buildCount, solReach, solAccepts, solSimilar, prepBuild, PROBLEMS, FAC };
+window.__ev = () => floodEvent(); window.__game = { wx: () => ({ SNOW_U, WX }), fpP: () => fpPersonas().map(p => (p.job || p.gen) + ":" + p.dest.join("|")), fp: () => { startFirstPerson(); const r = FP.on ? [FP.name, FP.age, FP.job, FP.mode, FP.go, FP.path.length, FP.subj] : null; endFirstPerson(false); return r; }, carOverlap: () => { let n = 0; for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) { const p = cars[a].pos, q = cars[b].pos; if (Math.hypot(p.x - q.x, p.z - q.z) < 0.45) n++; } return [cars.length, n]; }, placeIssue: (k, tl) => placeIssue(tiles[k], tl), inspect: k => inspect(tiles[k]), setTime: v => gameTime = v, get S() { return S; }, get C() { return C; }, tiles, dayTick, startGame, addProblem, openProblem, setTool, applySel, selection, tileAt, setSpeed, camera, controls, MAPOPT: () => MAPOPT, applySeason, cars, trains, pickVehicle, areaMix, tileX, tileZ, trains, tiles, ships: SHIP, DB, canPlace, placeIssue, applyAgreed: s => { debateAgreed = true; applySel(s); debateAgreed = false; }, unlockAll: () => { S.unlocked = Object.keys(DISTRICTS); }, buildCount, solReach, solAccepts, solSimilar, prepBuild, PROBLEMS, FAC, MODEL, GFX, renderer, applyGfx, BATCH, startScenario: id => startScenario(id), scene, addModel, placeMatrix, removeModel, lodName, DEVICE, setFixedDay: v => { fixedDay = v; } };

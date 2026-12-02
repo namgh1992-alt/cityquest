@@ -23,8 +23,23 @@ const HALF = N * T / 2;
 
 // ---------- renderer / scene ----------
 const view = document.getElementById('view');
-const renderer = new THREE.WebGLRenderer({ antialias: !/gfx=low/.test(location.search) && (navigator.hardwareConcurrency || 4) > 4 && (navigator.deviceMemory || 8) > 4 && !/Mobi|Android/i.test(navigator.userAgent), powerPreference: 'high-performance', stencil: false });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// ---------- 기기 프로필: 학교 태블릿(iPad 10세대 · A14 · RAM 4GB · 1180×820pt @2x)에 맞춰 가볍게 ----------
+// iPadOS 사파리는 'Macintosh'로 자신을 알리므로 터치 지점 수로 아이패드를 가려내요. ?tablet 을 붙이면 PC에서도 같은 설정으로 시험할 수 있어요.
+const DEVICE = (() => {
+  const ua = navigator.userAgent, q = location.search;
+  const ipad = /iPad/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 0);   // 터치 되는 맥은 없어요
+  const tablet = /[?&]tablet/.test(q) || ipad || (/Android/i.test(ua) && !/Mobile/i.test(ua));
+  const phone = !tablet && /Mobi|iPhone|Android/i.test(ua);
+  return { ipad, tablet, phone, mobile: tablet || phone,
+    lodNear: tablet || phone ? 15 : 24,              // 카메라에서 이 거리보다 먼 차·기차는 가벼운 모델(@lo)
+    carCap: tablet || phone ? { low: 45, mid: 70, high: 100 } : { low: 80, mid: 130, high: 170 },
+    parkCap: tablet || phone ? 260 : 650,             // 길가 주차 차량 수
+    shadowMid: tablet || phone ? 1024 : 2048, shadowHigh: tablet || phone ? 2048 : 4096,
+    batch0: 256 };                                    // 재질별 BatchedMesh 처음 칸 수(모자라면 2배씩 늘어나요)
+})();
+// 아이패드(애플 GPU)는 타일 기반이라 MSAA가 싸요 → 화소 비율 1에서 안티앨리어싱을 켜 둬요
+const renderer = new THREE.WebGLRenderer({ antialias: !/gfx=low/.test(location.search) && (DEVICE.ipad || ((navigator.hardwareConcurrency || 4) > 4 && (navigator.deviceMemory || 8) > 4 && !DEVICE.mobile)), powerPreference: 'high-performance', stencil: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, DEVICE.mobile ? 1 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -54,7 +69,7 @@ const hemi = new THREE.HemisphereLight(0xdbe6f0, 0x5d6b4c, 0.55);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff1dc, 3.0);
 sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.mapSize.set(DEVICE.shadowHigh, DEVICE.shadowHigh);
 Object.assign(sun.shadow.camera, { left: -54, right: 54, top: 54, bottom: -54, near: 1, far: 240 });
 sun.shadow.normalBias = 0.04; sun.shadow.bias = -0.0004; sun.shadow.intensity = 0.72;
 scene.add(sun, sun.target);
@@ -233,55 +248,57 @@ function tuneMaterial(m) {
 [['asphalt', 'Asphalt'], ['sidewalk', 'Paving'], ['gravel', 'Gravel'], ['concrete', 'Concrete'], ['sleeper', 'Wood']].forEach(([k, n]) => { MAT[k].name = n; addSurface(MAT[k]); });
 const ASSET_STATE = { ok: false, err: null };
 function loadAssets(onProgress) {
-  return new Promise((resolve, reject) => {
-    const onGLTF = (g) => {
-      g.scene.updateMatrixWorld(true);
-      const vtx = {}, idx = {};
-      for (const root of g.scene.children) {
-        const parts = new Map(); const box = new THREE.Box3();
-        root.traverse(o => {
-          if (!o.isMesh) return;
-          const geo = o.geometry.clone();
-          for (const an of ['position', 'normal']) { const at = geo.attributes[an]; if (at && (!(at.array instanceof Float32Array) || at.normalized || at.isInterleavedBufferAttribute)) { const f = new Float32Array(at.count * 3); for (let q = 0; q < at.count; q++) { f[q * 3] = at.getX(q); f[q * 3 + 1] = at.getY(q); f[q * 3 + 2] = at.getZ(q); } geo.setAttribute(an, new THREE.BufferAttribute(f, 3)); } }
-          geo.applyMatrix4(o.matrixWorld);
-          for (const k of Object.keys(geo.attributes)) if (!['position', 'normal'].includes(k)) geo.deleteAttribute(k);
-          if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
-          const m = o.material; if (!GMAT[m.name]) { GMAT[m.name] = m; tuneMaterial(m); decalOffset(m); }
-          if (!parts.has(m.name)) parts.set(m.name, []); parts.get(m.name).push(geo);
-          geo.computeBoundingBox(); box.union(geo.boundingBox);
-        });
-        const list = [];
-        for (const [mn, geos] of parts) {
-          const geo = geos.length > 1 ? mergeGeometries(geos) : geos[0];
-          list.push({ mat: mn, geo });
-          vtx[mn] = (vtx[mn] || 0) + geo.attributes.position.count; idx[mn] = (idx[mn] || 0) + geo.index.count;
-        }
-        let emit = []; try { emit = root.userData.emit ? JSON.parse(root.userData.emit) : []; } catch (e) { }
-        MODEL[root.name] = { parts: list, top: box.max.y, emit };
-      }
-      for (const mn of Object.keys(vtx)) {
-        const max = 4096;
-        const bm = new THREE.BatchedMesh(max, vtx[mn] + 64, idx[mn] + 64, GMAT[mn]);
-        bm.castShadow = !/^Glass|Water/.test(mn) || /Lit$/.test(mn) === false; bm.receiveShadow = true; bm.frustumCulled = false; bm.perObjectFrustumCulled = true;
-        if (mn === 'Water') bm.castShadow = false;
-        batchRoot.add(bm); BATCH[mn] = { bm, geoIds: new Map(), active: 0, max };
-      }
-      for (const [name, M] of Object.entries(MODEL)) for (const p of M.parts) p.gid = BATCH[p.mat].bm.addGeometry(p.geo);
-      ASSET_STATE.ok = true; resolve();
-    };
-    if (onProgress) onProgress(0.1);
-    const parse = (ab) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(ab, '', (g) => { try { onGLTF(g); } catch (e) { reject(e); } }, (err) => { ASSET_STATE.err = err; reject(err); });
-    const viaJs = () => import('./city_glb.js').then(mod => {   // 예비 경로: base64 모듈
-      if (onProgress) onProgress(0.6);
-      return fetch('data:application/octet-stream;base64,' + mod.default).then(r => r.arrayBuffer()).catch(() => { const bin = atob(mod.default); const buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); return buf.buffer; }).then(ab => parse(ab));
-    }).catch(err => { ASSET_STATE.err = err; reject(err); });
-    viaJs();
-  });
+  // GLB 루트마다 재질별로 합친 형상을 MODEL 에 넣어요(같은 이름이면 나중 것이 덮어써요: 차량 GLB 의 v_911c 가 기존 것을 대신해요)
+  const collect = (g) => {
+    g.scene.updateMatrixWorld(true);
+    for (const root of g.scene.children) {
+      const parts = new Map(); const box = new THREE.Box3();
+      root.traverse(o => {
+        if (!o.isMesh) return;
+        const geo = o.geometry.clone();
+        for (const an of ['position', 'normal']) { const at = geo.attributes[an]; if (at && (!(at.array instanceof Float32Array) || at.normalized || at.isInterleavedBufferAttribute)) { const f = new Float32Array(at.count * 3); for (let q = 0; q < at.count; q++) { f[q * 3] = at.getX(q); f[q * 3 + 1] = at.getY(q); f[q * 3 + 2] = at.getZ(q); } geo.setAttribute(an, new THREE.BufferAttribute(f, 3)); } }
+        geo.applyMatrix4(o.matrixWorld);
+        for (const k of Object.keys(geo.attributes)) if (!['position', 'normal'].includes(k)) geo.deleteAttribute(k);
+        if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
+        const m = o.material; if (!GMAT[m.name]) { GMAT[m.name] = m; tuneMaterial(m); decalOffset(m); }
+        if (!parts.has(m.name)) parts.set(m.name, []); parts.get(m.name).push(geo);
+        geo.computeBoundingBox(); box.union(geo.boundingBox);
+      });
+      const list = [];
+      for (const [mn, geos] of parts) list.push({ mat: mn, geo: geos.length > 1 ? mergeGeometries(geos) : geos[0] });
+      let emit = []; try { emit = root.userData.emit ? JSON.parse(root.userData.emit) : []; } catch (e) { }
+      MODEL[root.name] = { parts: list, top: box.max.y, emit };
+    }
+  };
+  const finish = () => {
+    const vtx = {}, idx = {};
+    for (const M of Object.values(MODEL)) for (const p of M.parts) { vtx[p.mat] = (vtx[p.mat] || 0) + p.geo.attributes.position.count; idx[p.mat] = (idx[p.mat] || 0) + p.geo.index.count; }
+    for (const mn of Object.keys(vtx)) {
+      const max = DEVICE.batch0;   // 처음엔 작게(메모리 절약) — addModel 에서 모자라면 2배씩 늘려요
+      const bm = new THREE.BatchedMesh(max, vtx[mn] + 64, idx[mn] + 64, GMAT[mn]);
+      bm.castShadow = !/^Glass|Water/.test(mn) || /Lit$/.test(mn) === false; bm.receiveShadow = true; bm.frustumCulled = false; bm.perObjectFrustumCulled = true;
+      if (mn === 'Water') bm.castShadow = false;
+      batchRoot.add(bm); BATCH[mn] = { bm, geoIds: new Map(), active: 0, max };
+    }
+    for (const [name, M] of Object.entries(MODEL)) for (const p of M.parts) p.gid = BATCH[p.mat].bm.addGeometry(p.geo);
+    ASSET_STATE.ok = true;
+  };
+  const b64ToBuf = (s) => fetch('data:application/octet-stream;base64,' + s).then(r => r.arrayBuffer()).catch(() => { const bin = atob(s); const buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); return buf.buffer; });
+  const parse = (ab) => new Promise((res, rej) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(ab, '', res, rej));
+  if (onProgress) onProgress(0.1);
+  return import('./city_glb.js').then(mod => { if (onProgress) onProgress(0.5); return b64ToBuf(mod.default); }).then(parse).then(g => { collect(g); if (onProgress) onProgress(0.75); })
+    // 차량 GLB(KTX-I·포르쉐 911·원거리 차량)는 따로 받아요. 없거나 실패해도 게임은 기존 모델로 돌아가요
+    .then(() => import('./veh_glb.js').then(mod => b64ToBuf(mod.default)).then(parse).then(collect).catch(e => console.warn('veh_glb', e)))
+    .then(() => { if (onProgress) onProgress(0.95); finish(); })
+    .catch(err => { ASSET_STATE.err = err; throw err; });
 }
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new V3(1, 1, 1), _p = new V3(), _e = new THREE.Euler();
 function placeMatrix(x, y, z, ry = 0, sy = 1, s = 1) { _q.setFromEuler(_e.set(0, ry, 0)); _s.set(s, sy * s, s); _p.set(x, y, z); return _m4.compose(_p, _q, _s); }
 const WHITE_C = new THREE.Color(1, 1, 1);
+// 태블릿에서는 숲·가로수 나무를 늘 가벼운 모델로(나무가 화면 삼각형의 절반 가까이를 차지해요)
+const LO_ALWAYS = new Set(DEVICE.mobile ? ['tree', 'tree2', 'tree3'] : []);
 function addModel(name, mtx, color = null) {
+  if (LO_ALWAYS.has(name) && MODEL[name + '@lo']) name += '@lo';
   const M = MODEL[name]; if (!M) return null;
   const h = [];
   for (const p of M.parts) {
@@ -293,6 +310,12 @@ function addModel(name, mtx, color = null) {
     h.push([B, id]);
   }
   return h;
+}
+// 원거리 LOD: '<이름>@lo' 모델이 있으면 카메라에서 멀 때 가벼운 모델로 바꿔요(가까워지면 원래 모델). 경계에서 깜빡이지 않게 10% 여유를 둬요
+function lodName(name, pos, cur) {
+  const lo = name + '@lo'; if (!MODEL[lo]) return name;
+  const near = DEVICE.lodNear * (cur === lo ? 0.9 : 1);
+  return camera.position.distanceToSquared(pos) > near * near ? lo : name;
 }
 function setModelMatrix(h, mtx) { if (h) for (const [B, id] of h) B.bm.setMatrixAt(id, mtx); }
 function removeModel(h) { if (h) for (const [B, id] of h) { B.bm.deleteInstance(id); B.active--; } }

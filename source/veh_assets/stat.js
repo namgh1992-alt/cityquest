@@ -1,0 +1,1 @@
+(()=>{const g=__game,R=g.renderer;return {calls:R.info.render.calls,tris:R.info.render.triangles,pr:R.getPixelRatio(),gfx:g.GFX.level,cars:g.cars.length,lo:g.cars.filter(c=>/@lo/.test(c.mname)).length,trains:g.trains.length,heap:Math.round(performance.memory.usedJSHeapSize/1e6),bmMax:Object.values(g.BATCH).reduce((a,b)=>a+b.max,0)}})()

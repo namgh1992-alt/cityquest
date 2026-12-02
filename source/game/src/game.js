@@ -833,7 +833,8 @@ function spawnCar() {
   const c = { fast: Math.random() < 0.5, model, from, to: nbs[(Math.random() * nbs.length) | 0], t: Math.random(), yaw: 0, sp: (big ? 0.7 : 0.95) + Math.random() * 0.45, pos: new V3() };
   c.pos.copy(carTarget(c)); c.yaw = carYaw(c); c.len = carLen(model); c.v = 1; c.wait = 0; c.ghost = 0;
   for (const o of cars) { const dx = o.pos.x - c.pos.x, dz = o.pos.z - c.pos.z; if (dx * dx + dz * dz < Math.pow((c.len + o.len) / 2 + 0.2, 2)) return; } // 빈자리에만 나타나기
-  c.h = addModel(model, placeMatrix(c.pos.x, c.pos.y, c.pos.z, c.yaw), PAINT_COLORS[(Math.random() * PAINT_COLORS.length) | 0]);
+  c.col = PAINT_COLORS[(Math.random() * PAINT_COLORS.length) | 0]; c.mname = lodName(model, c.pos, null); c.lt = Math.random() * 0.3;
+  c.h = addModel(c.mname, placeMatrix(c.pos.x, c.pos.y, c.pos.z, c.yaw), c.col);
   cars.push(c);
 }
 function carTarget(c) {
@@ -843,9 +844,9 @@ function carTarget(c) {
   return new V3(x, onBridge ? 0.2 : Math.max(0, landH(x, z)) + 0.05, z);
 }
 function carYaw(c) { const a = tiles[c.from], b = tiles[c.to]; return Math.atan2(-(b.j - a.j), b.i - a.i); }
-function updateCars(dt) {
+function updateCars(dt, dt0 = dt) {
   if (!C) return;
-  const rush = rushFactor(); const target = Math.min(GFX.level === 'low' ? 80 : GFX.level === 'mid' ? 130 : 170, Math.floor((C.pop / 6 + C.jobs / 14) * rush * (C.modes.car / 0.8) + C.hwyN * 0.6), Math.floor((C.roads * 1.3 + C.hwyN * 0.8) * Math.max(1, rush)));
+  const rush = rushFactor(); const target = Math.min(DEVICE.carCap[GFX.level] || 80, Math.floor((C.pop / 6 + C.jobs / 14) * rush * (C.modes.car / 0.8) + C.hwyN * 0.6), Math.floor((C.roads * 1.3 + C.hwyN * 0.8) * Math.max(1, rush)));
   const tgt = Math.max(target, window.__carMin || 0);   // (테스트용 최소 차량 수)
   if (cars.length < tgt && Math.random() < 0.2) spawnCar();
   if (cars.length > tgt + 2) { const c = cars.pop(); c.dead = true; removeModel(c.h); }
@@ -886,7 +887,9 @@ function updateCars(dt) {
     }
     c.pos.lerp(carTarget(c), 1 - Math.exp(-10 * dt));
     let yt = carYaw(c), d = yt - c.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); c.yaw += d * (1 - Math.exp(-9 * dt));
-    setModelMatrix(c.h, placeMatrix(c.pos.x, c.pos.y, c.pos.z, c.yaw));
+    const mtx = placeMatrix(c.pos.x, c.pos.y, c.pos.z, c.yaw);
+    if ((c.lt -= dt0) <= 0) { c.lt = 0.3; const want = lodName(c.model, c.pos, c.mname); if (want !== c.mname) { removeModel(c.h); c.h = addModel(want, mtx, c.col); c.mname = want; } }   // 멀면 가벼운 모델
+    setModelMatrix(c.h, mtx);
   }
 }
 // ---------------------------------------------------------------- trains
@@ -896,10 +899,18 @@ function spawnTrain() {
   const st = tiles.filter(t => t.type === 'station' && stationDir(t) !== null); if (!st.length) return;
   const s = st[(Math.random() * st.length) | 0]; const r0 = tiles.find(t => t.type === 'rail' && Math.abs(t.i - s.i) + Math.abs(t.j - s.j) === 1); if (!r0) return;
   const nbs = roadNeighbors(r0.k, 'rail'); const to = nbs.length ? nbs[0] : r0.k;
-  const tr = { from: r0.k, to, t: 0, trail: [], dist: 0, cars: [], sp: 1.3 };
-  for (let q = 0; q < 3; q++) tr.cars.push(addModel(q === 0 ? 'v_train' : 'v_car', placeMatrix(tileX(r0.i), 0.06, tileZ(r0.j), 0)));
+  const tr = { from: r0.k, to, t: 0, trail: [], dist: 0, cars: [], sp: 1.3, lt: 0 };
+  // KTX-I 편성: 동력차 + 객차 2량 + 뒤쪽 동력차(반대 방향). 차량 GLB 가 없으면 예전 3량 기차
+  const ktx = !!MODEL.v_ktx_pc && !!MODEL.v_ktx_coach;
+  tr.spec = ktx ? TRAIN_KTX : TRAIN_OLD;
+  tr.names = tr.spec.map(c => lodName(c.m, trainPos(tr), null));
+  tr.names.forEach(n => tr.cars.push(addModel(n, placeMatrix(0, -50, 0))));
   trains.push(tr);
 }
+// 차량 길이(게임 단위)에 맞춘 편성: off = 맨 앞 차 중심에서 뒤로 떨어진 거리, flip = 반대 방향
+const TRAIN_OLD = [{ m: 'v_train', off: 0 }, { m: 'v_car', off: 1.85 }, { m: 'v_car', off: 3.7 }];
+const TRAIN_KTX = (() => { const PC = 2.08, CO = 1.72, G = 0.07; const o1 = PC / 2 + G + CO / 2, o2 = o1 + CO + G, o3 = o2 + CO / 2 + G + PC / 2;
+  return [{ m: 'v_ktx_pc', off: 0 }, { m: 'v_ktx_coach', off: o1 }, { m: 'v_ktx_coach', off: o2 }, { m: 'v_ktx_pc', off: o3, flip: true }]; })();
 function trainSign(tr, st) {
   if (!tr.sign) { const c = document.createElement('canvas'); c.width = 256; c.height = 80; const g = c.getContext('2d');
     g.fillStyle = 'rgba(30,110,220,.95)'; g.beginPath(); g.roundRect(4, 6, 248, 68, 22); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 36px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('🚉 정차 중', 128, 42);
@@ -920,7 +931,7 @@ function refreshStations() {
     if (t.h && Math.abs((t.ry || 0) - d) > 1e-3) { t.ry = d; setModelMatrix(t.h, placeMatrix(tileX(t.i), t.y || 0, tileZ(t.j), d)); }
   }
 }
-function updateTrains(dt) {
+function updateTrains(dt, dt0 = dt) {
   refreshStations();
   const want = railNetworkOK() ? Math.min(2, Math.max(1, (C.fac.station / 2) | 0)) : 0;
   if (trains.length < want && (trains.length === 0 || Math.random() < 0.01)) spawnTrain();
@@ -952,14 +963,25 @@ function updateTrains(dt) {
     }
     const p = trainPos(tr); const last = tr.trail[tr.trail.length - 1];
     if (!last || last.p.distanceTo(p) > 0.04) { tr.dist += last ? last.p.distanceTo(p) : 0; tr.trail.push({ p, d: tr.dist }); if (tr.trail.length > 400) tr.trail.shift(); }
+    const spec = tr.spec || TRAIN_OLD, lodNow = (tr.lt -= dt0) <= 0; if (lodNow) tr.lt = 0.3; const pts = [];
     tr.cars.forEach((h, ci) => {
-      const want = tr.dist - ci * 1.85; let a = null, b = null;
-      for (let k = tr.trail.length - 1; k > 0; k--) if (tr.trail[k - 1].d <= want) { a = tr.trail[k - 1]; b = tr.trail[k]; break; }
+      const sp = spec[ci] || spec[spec.length - 1], want = tr.dist - sp.off; let a = null, b = null, ai = -1;
+      for (let k = tr.trail.length - 1; k > 0; k--) if (tr.trail[k - 1].d <= want) { a = tr.trail[k - 1]; b = tr.trail[k]; ai = k - 1; break; }
       if (!a) { setModelMatrix(h, placeMatrix(0, -50, 0)); return; }
       const f = (want - a.d) / Math.max(0.0001, b.d - a.d); const pos = a.p.clone().lerp(b.p, f);
-      const back = Math.max(0, tr.trail.indexOf(a) - 8); const dir = b.p.clone().sub(tr.trail[back].p);
-      setModelMatrix(h, placeMatrix(pos.x, pos.y, pos.z, Math.atan2(-dir.z, dir.x))); (tr.pts ||= [])[ci] = pos;
+      // 차체 방향: 차 길이의 앞뒤(대차 위치) 두 점을 이어서 — 긴 KTX 차체가 굽은 길에서 자연스럽게 돌아요
+      const half = sp.m === 'v_ktx_pc' ? 0.7 : sp.m === 'v_ktx_coach' ? 0.62 : 0.32;
+      const at = (d) => { for (let k = ai + 1; k < tr.trail.length; k++) if (tr.trail[k].d >= d) return tr.trail[k].p; return tr.trail[tr.trail.length - 1].p; };
+      const pf = at(want + half), pb = (() => { for (let k = ai; k >= 0; k--) if (tr.trail[k].d <= want - half) return tr.trail[k].p; return tr.trail[0].p; })();
+      const dir = pf.clone().sub(pb); if (dir.lengthSq() < 1e-8) dir.copy(b.p).sub(a.p);
+      const mtx = placeMatrix(pos.x, pos.y, pos.z, Math.atan2(-dir.z, dir.x) + (sp.flip ? Math.PI : 0));
+      if (lodNow) { const nm = lodName(sp.m, pos, tr.names[ci]); if (nm !== tr.names[ci]) { removeModel(h); h = tr.cars[ci] = addModel(nm, mtx); tr.names[ci] = nm; } }
+      setModelMatrix(h, mtx);
+      // 건널목·도개교 판정용: 차 중심과 앞뒤 끝(긴 KTX 꼬리가 건널목을 다 지나야 차단기가 올라가요)
+      const L2 = sp.m === 'v_ktx_pc' ? 1.04 : sp.m === 'v_ktx_coach' ? 0.86 : 0.88;
+      pts.push(pos, at(want + L2), (() => { for (let k = ai; k >= 0; k--) if (tr.trail[k].d <= want - L2) return tr.trail[k].p; return tr.trail[0].p; })());
     });
+    tr.pts = pts;
   }
 }
 
